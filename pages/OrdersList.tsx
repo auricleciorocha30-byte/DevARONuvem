@@ -3,20 +3,7 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { Order, OrderStatus, Product, OrderType, OrderItem, StoreSettings } from '../types';
 import { Clock, Printer, UserRound, CheckCircle2, DollarSign, AlertCircle, MapPin, Phone, MessageSquare, Ticket, Percent, Navigation, CreditCard, Wallet, Banknote, FileText, Loader2, Search, Trash2, User, ChevronLeft, ChevronRight } from 'lucide-react';
 import { supabase } from '../lib/supabase';
-
-const getComboItems = (comboItems: any): any[] => {
-  if (!comboItems) return [];
-  if (Array.isArray(comboItems)) return comboItems;
-  if (typeof comboItems === 'string') {
-    try {
-      return JSON.parse(comboItems);
-    } catch (e) {
-      console.warn("Error parsing comboItems:", e);
-      return [];
-    }
-  }
-  return [];
-};
+import { getComboItems } from '../lib/formatters';
 
 interface Props {
   orders: Order[];

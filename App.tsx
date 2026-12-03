@@ -27,6 +27,7 @@ import {
   Tag
 } from 'lucide-react';
 import { supabase } from './lib/supabase.ts';
+import { getComboItems } from './lib/formatters.ts';
 import { Product, Order, StoreSettings, Waitstaff, OrderStatus, StoreProfile } from './types.ts';
 import { INITIAL_SETTINGS } from './constants.ts';
 
@@ -438,7 +439,11 @@ function StoreContext() {
       })(),
       stockDeducted: dbOrder.stockDeducted === 1 || dbOrder.stockdeducted === 1 || dbOrder.stock_deducted === 1 || dbOrder.stockDeducted === true || dbOrder.stockdeducted === true || dbOrder.stock_deducted === true,
       hasReturn: dbOrder.hasReturn === 1 || dbOrder.hasreturn === 1 || dbOrder.has_return === 1 || dbOrder.hasReturn === true || dbOrder.hasreturn === true || dbOrder.has_return === true,
-      returnStatus: dbOrder.returnStatus || dbOrder.returnstatus || dbOrder.return_status
+      returnStatus: dbOrder.returnStatus || dbOrder.returnstatus || dbOrder.return_status,
+      scheduledTime: dbOrder.scheduledTime || dbOrder.scheduledtime || dbOrder.scheduled_time,
+      nfce_reference: dbOrder.nfce_reference,
+      nfce_status: dbOrder.nfce_status,
+      customerCpf: dbOrder.customerCpf || dbOrder.customercpf || dbOrder.customer_cpf
     };
   }, []);
 
@@ -500,6 +505,11 @@ function StoreContext() {
     productsCount: 0,
     usersCount: 0
   });
+  const ecosystemLoadedRef = useRef<string | null>(null);
+
+  const isStaffSessionActive = Boolean(
+    adminUser && currentStore && (!adminUser.store_id || adminUser.store_id === currentStore.id)
+  );
 
   const loadEcosystemUsage = useCallback(async () => {
     if (!currentStore) return;
@@ -514,6 +524,7 @@ function StoreContext() {
     const productsCount = productsRes.data?.[0]?.count || 0;
     const usersCount = usersRes.data?.[0]?.count || 0;
 
+    ecosystemLoadedRef.current = currentStore.id;
     setEcosystemUsage({
        ordersThisMonth: ordersCount,
        productsCount: productsCount,
@@ -522,8 +533,12 @@ function StoreContext() {
   }, [currentStore]);
 
   useEffect(() => {
+    // Only fetch dashboard quota usage counts for staff/admin views, not public /cardapio customers
+    const isPublicCardapio = location.pathname.startsWith('/cardapio') && !isStaffSessionActive;
+    if (!currentStore || isPublicCardapio) return;
+    if (ecosystemLoadedRef.current === currentStore.id) return;
     loadEcosystemUsage();
-  }, [loadEcosystemUsage]);
+  }, [currentStore, isStaffSessionActive, location.pathname, loadEcosystemUsage]);
 
   const lastSyncTimeRef = useRef<number>(0);
 
@@ -532,9 +547,14 @@ function StoreContext() {
     if (document.hidden) return; 
     if (!navigator.onLine) return;
 
+    // External non-staff /cardapio visitors fetch only their own orders in DigitalMenu;
+    // skipping store-wide orders polling avoids high database read cost.
+    if (location.pathname.startsWith('/cardapio') && !isStaffSessionActive) {
+      return;
+    }
+
     // Se a automação de funcionamento estiver ativa e a loja estiver fechada, desativa o sincronismo periódico
     if (settings?.shiftAutomation && !settings?.isStoreOpen) {
-      console.log("Sincronismo periódico suspenso: Estabelecimento fora do horário de funcionamento.");
       return;
     }
 
@@ -607,7 +627,7 @@ function StoreContext() {
       setLastSyncTime(syncStartTime);
     } catch (err) { console.warn('Erro Sync', err); }
     finally { setIsSyncing(false); }
-  }, [currentStore, mapOrderFromDb, settings?.shiftAutomation, settings?.isStoreOpen]);
+  }, [currentStore, mapOrderFromDb, settings?.shiftAutomation, settings?.isStoreOpen, location.pathname, isStaffSessionActive]);
 
   useEffect(() => {
     if (!currentStore) return;
@@ -677,6 +697,12 @@ function StoreContext() {
   useEffect(() => {
     if (!currentStore) return;
 
+    const isPublicCardapio = location.pathname.startsWith('/cardapio') && !isStaffSessionActive;
+    if (isPublicCardapio) {
+      if (syncIntervalRef.current) clearInterval(syncIntervalRef.current);
+      return;
+    }
+
     // Load orders from cache immediately
     const cachedOrders = localStorage.getItem(`${ORDERS_CACHE_KEY}_${currentStore.id}`);
     if (cachedOrders) {
@@ -723,21 +749,25 @@ function StoreContext() {
       if (syncIntervalRef.current) clearInterval(syncIntervalRef.current);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [currentStore, mapOrderFromDb, mapProductFromDb, syncOrders, settings?.syncIntervals, location.pathname]);
+  }, [currentStore, mapOrderFromDb, mapProductFromDb, syncOrders, settings?.syncIntervals, location.pathname, isStaffSessionActive]);
 
   const addOrder = async (order: Order) => {
-    if (settings?.maxOrdersPerMonth) {
-      const startOfMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1).getTime();
-      const { data } = await supabase
-        .from('orders')
-        .select('COUNT(*) as count')
-        .eq('store_id', currentStore?.id)
-        .gte('createdAt', startOfMonth);
-        
-      const currentOrdersCount = data?.[0]?.count || 0;
+    if (settings?.maxOrdersPerMonth && currentStore?.id) {
+      let currentOrdersCount = ecosystemUsage.ordersThisMonth;
+      if (ecosystemLoadedRef.current !== currentStore.id) {
+        const startOfMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1).getTime();
+        const { data } = await supabase
+          .from('orders')
+          .select('COUNT(*) as count')
+          .eq('store_id', currentStore.id)
+          .gte('createdAt', startOfMonth);
+        currentOrdersCount = data?.[0]?.count || 0;
+        ecosystemLoadedRef.current = currentStore.id;
+        setEcosystemUsage(prev => ({ ...prev, ordersThisMonth: currentOrdersCount }));
+      }
+
       if (currentOrdersCount >= settings.maxOrdersPerMonth) {
         alert("Seu limite máximo de pedidos para este mês foi atingido. Entre em contato com seu consultor para fazer um upgrade do seu plano.");
-        // We dispatch a custom event to show upgrade modal globally if needed, or returning early handles the block.
         return false;
       }
     }
@@ -769,9 +799,14 @@ function StoreContext() {
       displayId: order.displayId,
       session_id: order.session_id,
       deliveryDriverId: order.deliveryDriverId,
-      stockDeducted: order.stockDeducted !== false ? 1 : 0
+      stockDeducted: order.stockDeducted !== false ? 1 : 0,
+      scheduledTime: order.scheduledTime,
+      cardFee: order.cardFee,
+      installments: order.installments
     };
     await supabase.from('orders').insert([dbOrder]);
+
+    setEcosystemUsage(prev => ({ ...prev, ordersThisMonth: prev.ordersThisMonth + 1 }));
 
     const mappedOrder = mapOrderFromDb(dbOrder);
     setOrders(prev => {
@@ -788,6 +823,34 @@ function StoreContext() {
       return updated;
     });
   };
+
+  const openSessionCacheRef = useRef<{ storeId: string; sessionId: string | null; ts: number; promise?: Promise<string | null> } | null>(null);
+  const getCachedOpenSessionId = useCallback(async (storeId: string): Promise<string | null> => {
+    const now = Date.now();
+    const cached = openSessionCacheRef.current;
+    if (cached && cached.storeId === storeId) {
+      if (cached.promise) return cached.promise;
+      if (now - cached.ts < 5000) return cached.sessionId;
+    }
+    const promise = (async () => {
+      try {
+        const { data: openSessions } = await supabase
+          .from('register_sessions')
+          .select('id')
+          .eq('store_id', storeId)
+          .eq('status', 'OPEN')
+          .order('opened_at', { ascending: false })
+          .limit(1);
+        const sessionId = openSessions && openSessions.length > 0 ? String(openSessions[0].id) : null;
+        openSessionCacheRef.current = { storeId, sessionId, ts: Date.now() };
+        return sessionId;
+      } catch {
+        return null;
+      }
+    })();
+    openSessionCacheRef.current = { storeId, sessionId: null, ts: now, promise };
+    return promise;
+  }, []);
 
   const pendingStatusUpdates = useRef(new Set<string>());
   const updateOrderStatus = async (rawId: string, status: OrderStatus, paymentMethod?: string, paymentDetails?: string) => {
@@ -841,19 +904,12 @@ function StoreContext() {
                 const targetProductId = item.originalProductId || item.productId;
                 const prodObj = products.find(p => p.id === targetProductId);
                 if (prodObj && prodObj.isCombo && prodObj.comboItems) {
-                    let subItems: any[] = [];
-                    try {
-                        subItems = typeof prodObj.comboItems === 'string' ? JSON.parse(prodObj.comboItems) : prodObj.comboItems;
-                    } catch (e) {
-                        console.error("Error parsing comboItems:", e);
-                    }
-                    if (Array.isArray(subItems)) {
-                        for (const comboOf of subItems) {
-                            const subProductId = comboOf.productId;
-                            const subCurrent = stockRestoration.get(subProductId) || 0;
-                            const qtyToAdd = Number(comboOf.quantity || 1) * Number(item.quantity || 1);
-                            stockRestoration.set(subProductId, subCurrent + qtyToAdd);
-                        }
+                    const subItems = getComboItems(prodObj.comboItems);
+                    for (const comboOf of subItems) {
+                        const subProductId = comboOf.productId;
+                        const subCurrent = stockRestoration.get(subProductId) || 0;
+                        const qtyToAdd = Number(comboOf.quantity || 1) * Number(item.quantity || 1);
+                        stockRestoration.set(subProductId, subCurrent + qtyToAdd);
                     }
                 } else {
                     const current = stockRestoration.get(targetProductId) || 0;
@@ -869,22 +925,13 @@ function StoreContext() {
                 }
             }
 
-            for (const [productId, quantity] of stockRestoration.entries()) {
-                // Fetch the latest stock from the database to avoid using stale state
-                const { data: latestProduct, error: productError } = await supabase
-                    .from('products')
-                    .select('stock')
-                    .eq('id', productId)
-                    .maybeSingle();
-
-                if (latestProduct && latestProduct.stock != null) {
-                    const newStock = Number(latestProduct.stock) + quantity;
-                    await supabase
-                        .from('products')
-                        .eq('id', productId)
-                        .update({ stock: newStock });
-                        
-                    setProducts(prev => prev.map(p => p.id === productId ? { ...p, stock: newStock } : p));
+            if (stockRestoration.size > 0) {
+                const updatedMap = await supabase.batchStockUpdates(stockRestoration);
+                if (updatedMap.size > 0) {
+                    setProducts(prev => prev.map(p => {
+                        const updated = updatedMap.get(p.id);
+                        return updated ? { ...p, stock: updated.stock } : p;
+                    }));
                 }
             }
         }
@@ -939,28 +986,9 @@ function StoreContext() {
               } catch (e) {}
           }
           
-          if ((status === 'ENTREGUE') && !id.startsWith('local_')) {
-              let hasOpenSession = false;
-              let openSessionId = null;
-              if (currentStore?.id) {
-                  const { data: openSessions } = await supabase
-                      .from('register_sessions')
-                      .select('id')
-                      .eq('store_id', currentStore.id)
-                      .eq('status', 'OPEN')
-                      .order('opened_at', { ascending: false })
-                      .limit(1);
-                  if (openSessions && openSessions.length > 0) {
-                      hasOpenSession = true;
-                      openSessionId = openSessions[0].id;
-                  }
-              }
-                  
-              if (!hasOpenSession) {
-                  updatePayload.session_id = 'FECHADO';
-              } else {
-                  updatePayload.session_id = openSessionId;
-              }
+          if (status === 'ENTREGUE' && !id.startsWith('local_') && currentStore?.id) {
+              const openSessionId = await getCachedOpenSessionId(currentStore.id);
+              updatePayload.session_id = openSessionId || 'FECHADO';
           }
 
           if (!id.startsWith('local_')) {
@@ -985,49 +1013,33 @@ function StoreContext() {
               const targetProductId = item.originalProductId || item.productId;
               const prodObj = products.find(p => p.id === targetProductId);
               if (prodObj && prodObj.isCombo && prodObj.comboItems) {
-                  let subItems: any[] = [];
-                  try {
-                      subItems = typeof prodObj.comboItems === 'string' ? JSON.parse(prodObj.comboItems) : prodObj.comboItems;
-                  } catch (e) {
-                      console.error("Error parsing comboItems:", e);
-                  }
-                  if (Array.isArray(subItems)) {
-                      for (const comboOf of subItems) {
-                          const subProductId = comboOf.productId;
-                          const subCurrent = stockDeduction.get(subProductId) || 0;
-                          const qtyToSub = Number(comboOf.quantity || 1) * Number(item.quantity || 1);
-                          stockDeduction.set(subProductId, subCurrent + qtyToSub);
-                      }
+                  const subItems = getComboItems(prodObj.comboItems);
+                  for (const comboOf of subItems) {
+                      const subProductId = comboOf.productId;
+                      const subCurrent = stockDeduction.get(subProductId) || 0;
+                      const qtyToSub = Number(comboOf.quantity || 1) * Number(item.quantity || 1);
+                      stockDeduction.set(subProductId, subCurrent - qtyToSub);
                   }
               } else {
                   const current = stockDeduction.get(targetProductId) || 0;
-                  stockDeduction.set(targetProductId, current + Number(item.quantity || 0));
+                  stockDeduction.set(targetProductId, current - Number(item.quantity || 0));
               }
 
-              // Deduct complements stock if they exist as products
               if (item.complements && item.complements.length > 0) {
                   for (const cp of item.complements) {
                       const cpCurrent = stockDeduction.get(cp.itemId) || 0;
-                      stockDeduction.set(cp.itemId, cpCurrent + (Number(cp.quantity || 0) * Number(item.quantity || 0)));
+                      stockDeduction.set(cp.itemId, cpCurrent - (Number(cp.quantity || 0) * Number(item.quantity || 0)));
                   }
               }
           }
 
-          for (const [productId, quantity] of stockDeduction.entries()) {
-              const { data: latestProduct } = await supabase
-                  .from('products')
-                  .select('stock')
-                  .eq('id', productId)
-                  .maybeSingle();
-
-              if (latestProduct && latestProduct.stock != null) {
-                  const newStock = Number(latestProduct.stock) - quantity;
-                  await supabase
-                      .from('products')
-                      .eq('id', productId)
-                      .update({ stock: newStock });
-                      
-                  setProducts(prev => prev.map(p => p.id === productId ? { ...p, stock: newStock } : p));
+          if (stockDeduction.size > 0) {
+              const updatedMap = await supabase.batchStockUpdates(stockDeduction);
+              if (updatedMap.size > 0) {
+                  setProducts(prev => prev.map(p => {
+                      const updated = updatedMap.get(p.id);
+                      return updated ? { ...p, stock: updated.stock } : p;
+                  }));
               }
           }
           
@@ -1058,30 +1070,9 @@ function StoreContext() {
               } catch (e) {}
           }
           
-          if ((status === 'ENTREGUE') && !id.startsWith('local_')) {
-              // Check if there's an open POS session
-              let hasOpenSession = false;
-              let openSessionId = null;
-              if (currentStore?.id) {
-                  const { data: openSessions } = await supabase
-                      .from('register_sessions')
-                      .select('id')
-                      .eq('store_id', currentStore.id)
-                      .eq('status', 'OPEN')
-                      .order('opened_at', { ascending: false })
-                      .limit(1);
-                  if (openSessions && openSessions.length > 0) {
-                      hasOpenSession = true;
-                      openSessionId = openSessions[0].id;
-                  }
-              }
-                  
-              if (!hasOpenSession) {
-                  // No open session. Set session_id to 'FECHADO' so it doesn't show as pending in POS.
-                  updatePayload.session_id = 'FECHADO';
-              } else {
-                  updatePayload.session_id = openSessionId;
-              }
+          if (status === 'ENTREGUE' && !id.startsWith('local_') && currentStore?.id) {
+              const openSessionId = await getCachedOpenSessionId(currentStore.id);
+              updatePayload.session_id = openSessionId || 'FECHADO';
           }
 
           setOrders(prev => prev.map(o => o.id === id ? { ...o, ...updatePayload } : o));

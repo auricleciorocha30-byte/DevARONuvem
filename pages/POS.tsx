@@ -43,6 +43,8 @@ import {
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { Product, Order, OrderItem, StoreSettings, Waitstaff, PaymentMethod, Customer, OrderStatus, CartComplementItem, ComplementCategory } from '../types';
+import { getComboItems, getCardFeeRate } from '../lib/formatters';
+import { calculateDistanceDeliveryFee, lookupCep } from '../lib/deliveryFee';
 import { useNavigate } from 'react-router-dom';
 import { Html5Qrcode } from 'html5-qrcode';
 import { ComplementsModal } from '../components/ComplementsModal';
@@ -50,20 +52,6 @@ import ManagerPasswordModal from '../components/ManagerPasswordModal';
 
 import InstallPrompt from '../components/InstallPrompt';
 import { RouletteWheel } from '../components/RouletteWheel';
-
-const getComboItems = (comboItems: any): any[] => {
-  if (!comboItems) return [];
-  if (Array.isArray(comboItems)) return comboItems;
-  if (typeof comboItems === 'string') {
-    try {
-      return JSON.parse(comboItems);
-    } catch (e) {
-      console.warn("Error parsing comboItems:", e);
-      return [];
-    }
-  }
-  return [];
-};
 
 interface POSProps {
   storeId: string;
@@ -339,14 +327,9 @@ export default function POS({ storeId, user, settings, orders, products: propPro
     if (cleanCep.length === 8) {
       setIsCepLoading(true);
       try {
-        const res = await fetch(`https://viacep.com.br/ws/${cleanCep}/json/`);
-        const data = await res.json();
-        if (!data.erro) {
-          const street = data.logradouro || '';
-          const neighborhood = data.bairro || '';
-          const city = data.localidade || '';
-          const uf = data.uf || '';
-          const prepopulatedAddress = `${street}, , ${neighborhood}, ${city} - ${uf}`;
+        const data = await lookupCep(cleanCep);
+        if (data) {
+          const prepopulatedAddress = `${data.street || ''}, , ${data.neighborhood || ''}, ${data.city || ''}${data.state ? ` - ${data.state}` : ''}`;
           setDeliveryDetails(prev => ({
             ...prev,
             address: prepopulatedAddress
@@ -617,72 +600,23 @@ export default function POS({ storeId, user, settings, orders, products: propPro
 
     setIsCalculatingFee(true);
     try {
-      // Geocode Store Address
-      const storeRes = await fetch(`https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(settings.address)}&countrycodes=br&limit=1`);
-      const storeData = await storeRes.json();
-      
-      // Geocode Customer Address - Add context from store address
-      const storeParts = settings.address.split(',');
-      const cityContext = storeParts.length > 1 ? storeParts[storeParts.length - 1].trim() : '';
-      const customerQuery = cityContext ? `${deliveryDetails.address}, ${cityContext}` : deliveryDetails.address;
+      const result = await calculateDistanceDeliveryFee({
+        settings,
+        destinationAddress: deliveryDetails.address,
+        hasReturn: Boolean(deliveryDetails.hasReturn),
+      });
 
-      const customerRes = await fetch(`https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(customerQuery)}&countrycodes=br&limit=1`);
-      const customerData = await customerRes.json();
-
-      if (storeData.length === 0) {
-        alert("Não foi possível localizar o endereço da loja.");
-        setIsCalculatingFee(false);
-        return;
-      }
-      if (customerData.length === 0) {
-        alert("Não foi possível localizar o endereço de destino. Tente ser mais específico em sua busca.");
-        setIsCalculatingFee(false);
-        return;
-      }
-
-      const storeLat = parseFloat(storeData[0].lat);
-      const storeLon = parseFloat(storeData[0].lon);
-      const custLat = parseFloat(customerData[0].lat);
-      const custLon = parseFloat(customerData[0].lon);
-
-      // Haversine formula
-      const R = 6371; // Radius of the earth in km
-      const dLat = (custLat - storeLat) * Math.PI / 180;
-      const dLon = (custLon - storeLon) * Math.PI / 180;
-      const a = 
-        Math.sin(dLat/2) * Math.sin(dLat/2) +
-        Math.cos(storeLat * Math.PI / 180) * Math.cos(custLat * Math.PI / 180) * 
-        Math.sin(dLon/2) * Math.sin(dLon/2); 
-      const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a)); 
-      const distance = R * c; // Distance in km
-
-      if (settings.freeDeliveryToleranceKm && distance <= settings.freeDeliveryToleranceKm) {
+      if (!result.success) {
+        alert(result.error || "Não foi possível calcular a taxa de entrega.");
         setDeliveryFee(0);
-        alert(`Distância: ${distance.toFixed(1)}km. Dentro da tolerância de entrega grátis.`);
-      } else if (settings.deliveryFeeRules && settings.deliveryFeeRules.length > 0) {
-        // Sort rules by upToKm ascending
-        const sortedRules = [...settings.deliveryFeeRules].sort((a, b) => a.upToKm - b.upToKm);
-        let appliedFee = null;
-        for (const rule of sortedRules) {
-          if (distance <= rule.upToKm) {
-            appliedFee = rule.fee;
-            break;
-          }
-        }
-        if (appliedFee !== null) {
-          let finalFee = appliedFee;
-          if (deliveryDetails.hasReturn && settings.returnFeePercent) {
-            finalFee = finalFee * (1 + Number(settings.returnFeePercent) / 100);
-          }
-          setDeliveryFee(finalFee);
-          alert(`Taxa de entrega: R$ ${finalFee.toFixed(2)}`);
-        } else {
-          alert("Endereço fora da área de entrega programada.");
-          setDeliveryFee(0);
-        }
+        return;
+      }
+
+      setDeliveryFee(result.fee);
+      if (result.isFreeByTolerance && result.distanceKm !== undefined) {
+        alert(`Distância: ${result.distanceKm.toFixed(1)}km. Dentro da tolerância de entrega grátis.`);
       } else {
-        setDeliveryFee(0);
-        alert("Nenhuma regra de taxa de entrega definida.");
+        alert(`Taxa de entrega: R$ ${result.fee.toFixed(2)}`);
       }
     } catch (error) {
       console.error("Error calculating fee:", error);
@@ -758,66 +692,54 @@ export default function POS({ storeId, user, settings, orders, products: propPro
     if (contingencyOrders.length === 0) return;
     setIsProcessing(true);
     try {
+      const aggregatedStockUpdates = new Map<string, number>();
+
       for (const order of contingencyOrders) {
         const { id, ...orderData } = order as any; // Remove local ID
         const { error } = await supabase.from('orders').insert([orderData]);
         if (error) throw error;
 
-        // Update stock
-        const stockUpdates = new Map<string, number>();
         for (const newItem of order.items) {
-            const targetProductId = newItem.originalProductId || newItem.productId;
-            const prodObj = products.find(p => p.id === targetProductId);
-            const qtyToDeduct = Number(newItem.quantity || 0);
+          const targetProductId = newItem.originalProductId || newItem.productId;
+          const prodObj = products.find(p => p.id === targetProductId);
+          const qtyToDeduct = Number(newItem.quantity || 0);
 
-            if (prodObj && prodObj.isCombo && prodObj.comboItems) {
-                const subItems = getComboItems(prodObj.comboItems);
-                for (const comboOf of subItems) {
-                    const subProductId = comboOf.productId;
-                    const subCurrent = stockUpdates.get(subProductId) || 0;
-                    const qtyToSub = Number(comboOf.quantity || 1) * qtyToDeduct;
-                    stockUpdates.set(subProductId, subCurrent - qtyToSub);
-                }
-            } else {
-                const current = stockUpdates.get(targetProductId) || 0;
-                stockUpdates.set(targetProductId, current - qtyToDeduct);
+          if (prodObj && prodObj.isCombo && prodObj.comboItems) {
+            const subItems = getComboItems(prodObj.comboItems);
+            for (const comboOf of subItems) {
+              const subProductId = comboOf.productId;
+              const subCurrent = aggregatedStockUpdates.get(subProductId) || 0;
+              const qtyToSub = Number(comboOf.quantity || 1) * qtyToDeduct;
+              aggregatedStockUpdates.set(subProductId, subCurrent - qtyToSub);
             }
-            
-            // Deduct complements stock
-            if (newItem.complements && newItem.complements.length > 0) {
-                for (const cp of newItem.complements) {
-                    const cpCurrent = stockUpdates.get(cp.itemId) || 0;
-                    stockUpdates.set(cp.itemId, cpCurrent - (Number(cp.quantity || 0) * qtyToDeduct));
-                }
-            }
-        }
+          } else {
+            const current = aggregatedStockUpdates.get(targetProductId) || 0;
+            aggregatedStockUpdates.set(targetProductId, current - qtyToDeduct);
+          }
 
-        for (const [productId, diff] of stockUpdates.entries()) {
-            if (diff !== 0) {
-                const product = products.find(p => p.id === productId);
-                if (product && product.stock != null) {
-                    const newStock = product.stock + diff;
-                    const updates: any = { stock: newStock };
-                    
-                    if (newStock <= 0) {
-                        updates.isactive = false;
-                    } else {
-                        updates.isactive = true;
-                    }
-
-                    await supabase
-                        .from('products')
-                        .eq('id', product.id)
-                        .update(updates);
-                }
+          if (newItem.complements && newItem.complements.length > 0) {
+            for (const cp of newItem.complements) {
+              const cpCurrent = aggregatedStockUpdates.get(cp.itemId) || 0;
+              aggregatedStockUpdates.set(cp.itemId, cpCurrent - (Number(cp.quantity || 0) * qtyToDeduct));
             }
+          }
         }
       }
+
+      if (aggregatedStockUpdates.size > 0) {
+        await supabase.batchStockUpdates(aggregatedStockUpdates, { toggleActive: true });
+        setProducts(prev => prev.map(p => {
+          const diff = aggregatedStockUpdates.get(p.id);
+          if (diff !== undefined && p.stock != null) {
+            const newStock = p.stock + diff;
+            return { ...p, stock: newStock, isActive: newStock > 0 };
+          }
+          return p;
+        }));
+      }
+
       setContingencyOrders([]);
       localStorage.removeItem(`contingency_orders_${storeId}`);
-      
-      const { data } = await supabase.from('products').select('*').eq('store_id', storeId);
-      if (data) setProducts(data);
 
       alert("Pedidos sincronizados com sucesso!");
     } catch (err: any) {
@@ -1248,13 +1170,18 @@ export default function POS({ storeId, user, settings, orders, products: propPro
               setCommandNumber('');
           }
 
-          // Load customer if exists
+          // Load customer from local list first to avoid extra DB read
           if (order.customerId) {
-              supabase.from('customers').eq('id', order.customerId).maybeSingle().then(({ data }) => {
-                  if (data) {
-                      setSelectedCustomer(data);
-                  }
-              });
+              const localCust = customers.find(c => c.id === order.customerId);
+              if (localCust) {
+                  setSelectedCustomer(localCust);
+              } else {
+                  supabase.from('customers').select('id, name, phone, cpf, address, referencePoint, points, isLoyaltyParticipant').eq('id', order.customerId).maybeSingle().then(({ data }) => {
+                      if (data) {
+                          setSelectedCustomer(data);
+                      }
+                  });
+              }
           }
 
           setDeliveryDetails({
@@ -1833,17 +1760,10 @@ export default function POS({ storeId, user, settings, orders, products: propPro
     if (settings.applyCardFeesOnLocalPayment && applyCardFee) {
       if (currentPaymentMethod === 'CARTAO') {
         numInstallments = installments || 1;
-        feePercent = (settings.creditInstallmentFees && settings.creditInstallmentFees[String(numInstallments)] !== undefined)
-          ? Number(settings.creditInstallmentFees[String(numInstallments)])
-          : (numInstallments === 1 ? 2.99 : +(2.99 + (numInstallments - 1) * 0.6).toFixed(2));
-        feeAmount = +(rawAmount * (feePercent / 100)).toFixed(2);
-        finalAmount = +(rawAmount + feeAmount).toFixed(2);
-      } else if (currentPaymentMethod === 'DEBITO') {
-        numInstallments = 1;
-        feePercent = Number(settings.debitFeePercent || 0);
-        feeAmount = feePercent > 0 ? +(rawAmount * (feePercent / 100)).toFixed(2) : 0;
-        finalAmount = +(rawAmount + feeAmount).toFixed(2);
       }
+      feePercent = getCardFeeRate(settings, currentPaymentMethod, numInstallments);
+      feeAmount = feePercent > 0 ? +(rawAmount * (feePercent / 100)).toFixed(2) : 0;
+      finalAmount = +(rawAmount + feeAmount).toFixed(2);
     }
 
     setPayments(prev => [...prev, { 
@@ -2222,17 +2142,16 @@ export default function POS({ storeId, user, settings, orders, products: propPro
             }
         }
 
-        for (const [productId, diff] of stockUpdates.entries()) {
-            if (diff !== 0) {
-                const product = products.find(p => p.id === productId);
-                if (product && product.stock != null) {
-                    const newStock = product.stock + diff;
-                    const updates: any = { stock: newStock };
-                    if (newStock <= 0) updates.isactive = false;
-                    else updates.isactive = true;
-                    await supabase.from('products').eq('id', product.id).update(updates);
+        if (stockUpdates.size > 0) {
+            await supabase.batchStockUpdates(stockUpdates, { toggleActive: true });
+            setProducts(prev => prev.map(p => {
+                const diff = stockUpdates.get(p.id);
+                if (diff !== undefined && p.stock != null) {
+                    const newStock = p.stock + diff;
+                    return { ...p, stock: newStock, isActive: newStock > 0 };
                 }
-            }
+                return p;
+            }));
         }
         
         setCart([]);
@@ -2332,14 +2251,9 @@ export default function POS({ storeId, user, settings, orders, products: propPro
 
       setIsProcessing(true);
       try {
-          // Cancel the loaded orders
+          // Cancel the loaded orders (App.updateStatus handles stock restoration & local state)
           const uniqueIds: string[] = Array.from(new Set(loadedCommandIds));
-          for (const id of uniqueIds) {
-              await updateStatus(id, 'CANCELADO');
-          }
-          
-          const { data: updatedProducts } = await supabase.from('products').select('*').eq('store_id', storeId);
-          if (updatedProducts) setProducts(updatedProducts);
+          await Promise.all(uniqueIds.map(id => updateStatus(id, 'CANCELADO')));
 
           setCart([]);
           setOriginalCart([]);
@@ -2656,26 +2570,7 @@ export default function POS({ storeId, user, settings, orders, products: propPro
           }
       }
 
-      for (const [productId, diff] of stockUpdates.entries()) {
-          if (diff !== 0) {
-              const product = products.find(p => p.id === productId);
-              if (product && product.stock != null) {
-                  const newStock = product.stock + diff;
-                  const updates: any = { stock: newStock };
-                  
-                  if (newStock <= 0) {
-                      updates.isactive = false;
-                  } else {
-                      updates.isactive = true;
-                  }
-
-                  await supabase
-                      .from('products')
-                      .eq('id', product.id)
-                      .update(updates);
-              }
-          }
-      }
+      await supabase.batchStockUpdates(stockUpdates, { toggleActive: true });
 
       const newOrder = finalOrderData;
       if (newOrder) {
@@ -2749,7 +2644,8 @@ export default function POS({ storeId, user, settings, orders, products: propPro
       setProducts(prev => prev.map(p => {
           const diff = stockUpdates.get(p.id);
           if (diff !== undefined && p.stock != null) {
-            return { ...p, stock: p.stock + diff };
+            const newStock = p.stock + diff;
+            return { ...p, stock: newStock, isActive: newStock > 0 };
           }
           return p;
       }));
@@ -4971,11 +4867,7 @@ export default function POS({ storeId, user, settings, orders, products: propPro
                                            <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-1.5 max-h-36 overflow-y-auto p-0.5">
                                                {Array.from({ length: settings.maxCreditInstallments || 12 }, (_, idx) => idx + 1).map(i => {
                                                    const baseVal = parseFloat(currentPaymentAmount);
-                                                   const feePercent = (settings.applyCardFeesOnLocalPayment && applyCardFee)
-                                                       ? ((settings.creditInstallmentFees && settings.creditInstallmentFees[String(i)] !== undefined)
-                                                           ? Number(settings.creditInstallmentFees[String(i)])
-                                                           : (i === 1 ? 2.99 : +(2.99 + (i - 1) * 0.6).toFixed(2)))
-                                                       : 0;
+                                                   const feePercent = applyCardFee ? getCardFeeRate(settings, 'CARTAO', i) : 0;
                                                    const feeVal = feePercent > 0 ? +(baseVal * (feePercent / 100)).toFixed(2) : 0;
                                                    const totalVal = baseVal + feeVal;
                                                    const instVal = totalVal / i;
@@ -5008,11 +4900,7 @@ export default function POS({ storeId, user, settings, orders, products: propPro
 
                                            {(() => {
                                                const baseVal = parseFloat(currentPaymentAmount);
-                                               const feePercent = (settings.applyCardFeesOnLocalPayment && applyCardFee)
-                                                   ? ((settings.creditInstallmentFees && settings.creditInstallmentFees[String(installments)] !== undefined)
-                                                       ? Number(settings.creditInstallmentFees[String(installments)])
-                                                       : (installments === 1 ? 2.99 : +(2.99 + (installments - 1) * 0.6).toFixed(2)))
-                                                   : 0;
+                                               const feePercent = applyCardFee ? getCardFeeRate(settings, 'CARTAO', installments) : 0;
                                                const feeVal = feePercent > 0 ? +(baseVal * (feePercent / 100)).toFixed(2) : 0;
                                                const totalVal = baseVal + feeVal;
                                                const instVal = totalVal / (installments || 1);

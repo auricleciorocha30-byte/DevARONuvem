@@ -119,6 +119,7 @@ const SCHEMA_STATEMENTS = [
     slug TEXT UNIQUE NOT NULL,
     name TEXT NOT NULL,
     logoUrl TEXT,
+    bannerUrl TEXT,
     address TEXT,
     whatsapp TEXT,
     isActive INTEGER DEFAULT 1,
@@ -201,7 +202,12 @@ const SCHEMA_STATEMENTS = [
     customerCpf TEXT,
     updatedAt INTEGER,
     hasReturn INTEGER DEFAULT 0,
-    returnStatus TEXT
+    returnStatus TEXT,
+    scheduledTime TEXT,
+    cardFee REAL,
+    installments INTEGER,
+    nfce_reference TEXT,
+    nfce_status TEXT
   )`,
   `CREATE TABLE IF NOT EXISTS cash_movements (
     id TEXT PRIMARY KEY,
@@ -231,6 +237,9 @@ const SCHEMA_STATEMENTS = [
     phone TEXT,
     cpf TEXT,
     address TEXT,
+    referencePoint TEXT,
+    birth_date TEXT,
+    last_order_at TEXT,
     points INTEGER DEFAULT 0,
     isLoyaltyParticipant INTEGER DEFAULT 1,
     createdAt INTEGER
@@ -261,7 +270,7 @@ const INDEX_STATEMENTS = [
 
 const TABLE_COLUMNS: { [key: string]: string[] } = {
   store_profiles: [
-    'id', 'slug', 'name', 'logoUrl', 'address', 'whatsapp', 
+    'id', 'slug', 'name', 'logoUrl', 'bannerUrl', 'address', 'whatsapp', 
     'isActive', 'createdAt', 'settings', 'dbUrl', 'dbAuthToken', 'mercadopago_webhook_secret'
   ],
   categories: [
@@ -281,7 +290,8 @@ const TABLE_COLUMNS: { [key: string]: string[] } = {
     'customerId', 'items', 'status', 'total', 'deliveryFee', 'createdAt', 'paymentMethod',
     'deliveryAddress', 'referencePoint', 'notes', 'changeFor', 'waitstaffName', 'couponApplied',
     'discountAmount', 'deliveryDriverId', 'paymentDetails', 'isSynced', 'originAddress',
-    'session_id', 'serviceFee', 'stockDeducted', 'customerCpf', 'updatedAt', 'hasReturn', 'returnStatus'
+    'session_id', 'serviceFee', 'stockDeducted', 'customerCpf', 'updatedAt', 'hasReturn', 'returnStatus',
+    'scheduledTime', 'cardFee', 'installments', 'nfce_reference', 'nfce_status'
   ],
   cash_movements: [
     'id', 'store_id', 'type', 'amount', 'description', 'waitstaffName', 'createdAt', 'session_id'
@@ -291,173 +301,184 @@ const TABLE_COLUMNS: { [key: string]: string[] } = {
     'initial_amount', 'closed_amount', 'status'
   ],
   customers: [
-    'id', 'store_id', 'name', 'phone', 'cpf', 'address', 'points', 'isLoyaltyParticipant', 'createdAt'
+    'id', 'store_id', 'name', 'phone', 'cpf', 'address', 'referencePoint', 'birth_date', 'last_order_at',
+    'points', 'isLoyaltyParticipant', 'createdAt'
   ]
 };
 
 let schemaInitializedVersion = '';
-const CURRENT_SCHEMA_VERSION = 'v7';
+const CURRENT_SCHEMA_VERSION = 'v8';
 let initializationPromise: Promise<void> | null = null;
+const MAIN_SCHEMA_CACHE_KEY = `turso_schema_main_${CURRENT_SCHEMA_VERSION}`;
+
+const STORE_MIGRATION_COLUMNS: Record<string, [string, string][]> = {
+  orders: [
+    ['deliveryDriverId', 'TEXT'],
+    ['paymentDetails', 'TEXT'],
+    ['isSynced', 'INTEGER DEFAULT 0'],
+    ['session_id', 'TEXT'],
+    ['stockDeducted', 'INTEGER DEFAULT 1'],
+    ['referencePoint', 'TEXT'],
+    ['originAddress', 'TEXT'],
+    ['displayId', 'TEXT'],
+    ['customerId', 'TEXT'],
+    ['deliveryFee', 'REAL'],
+    ['serviceFee', 'REAL'],
+    ['customerCpf', 'TEXT'],
+    ['updatedAt', 'INTEGER'],
+    ['hasReturn', 'INTEGER DEFAULT 0'],
+    ['returnStatus', 'TEXT'],
+    ['scheduledTime', 'TEXT'],
+    ['cardFee', 'REAL'],
+    ['installments', 'INTEGER'],
+    ['nfce_reference', 'TEXT'],
+    ['nfce_status', 'TEXT'],
+  ],
+  products: [
+    ['stock', 'REAL'],
+    ['costPrice', 'REAL DEFAULT 0'],
+    ['showInMenu', 'INTEGER DEFAULT 1'],
+    ['fractions', 'INTEGER'],
+    ['units', 'INTEGER'],
+    ['fractionPrice', 'REAL'],
+    ['ncm', 'TEXT'],
+    ['cfop', 'TEXT'],
+    ['icms_situacao_tributaria', 'TEXT'],
+    ['complements', 'TEXT'],
+    ['isCombo', 'INTEGER DEFAULT 0'],
+    ['comboItems', 'TEXT'],
+    ['featuredDays', 'TEXT'],
+    ['imageUrl2', 'TEXT'],
+  ],
+  cash_movements: [['session_id', 'TEXT']],
+  waitstaff: [['phone', 'TEXT']],
+  customers: [
+    ['cpf', 'TEXT'],
+    ['address', 'TEXT'],
+    ['referencePoint', 'TEXT'],
+    ['birth_date', 'TEXT'],
+    ['last_order_at', 'TEXT'],
+  ],
+};
+
+function getHttpUrl(url: string): string {
+  let httpUrl = url.trim();
+  if (httpUrl.startsWith('libsql://')) {
+    httpUrl = httpUrl.replace(/^libsql:\/\//, 'https://');
+  } else if (!httpUrl.startsWith('http://') && !httpUrl.startsWith('https://')) {
+    httpUrl = 'https://' + httpUrl;
+  }
+  return httpUrl.replace(/\/$/, '');
+}
+
+async function executeRawBatch(url: string, token: string, statements: { q: string; params?: any[] }[]) {
+  if (statements.length === 0) return [];
+  const httpUrl = getHttpUrl(url);
+  const cleanToken = token ? token.trim() : '';
+  const response = await fetch(httpUrl, {
+    method: 'POST',
+    headers: {
+      'Authorization': `Bearer ${cleanToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      statements: statements.map(s => ({
+        q: s.q,
+        params: (s.params || []).map(arg => (typeof arg === 'boolean' ? (arg ? 1 : 0) : arg)),
+      })),
+    }),
+  });
+  if (!response.ok) {
+    const text = await response.text();
+    throw new Error(`Turso HTTP Error ${response.status}: ${text}`);
+  }
+  const json = await response.json();
+  if (!Array.isArray(json)) throw new Error('Invalid response format from Turso');
+  return json;
+}
+
+function getColumnNamesFromResult(resItem: any): string[] {
+  const rows = resItem?.results?.rows;
+  const cols = resItem?.results?.columns;
+  if (!rows || !cols) return [];
+  const nameIdx = cols.indexOf('name');
+  if (nameIdx === -1) return [];
+  return rows.map((r: any[]) => String(r[nameIdx]));
+}
+
+async function runSchemaMigration(url: string, token: string, includeMainTables: boolean) {
+  const createStmts = SCHEMA_STATEMENTS
+    .filter(s => includeMainTables || !s.includes('CREATE TABLE IF NOT EXISTS store_profiles'))
+    .map(q => ({ q }));
+  await executeRawBatch(url, token, createStmts);
+
+  const migrationMap: Record<string, [string, string][]> = includeMainTables
+    ? {
+        store_profiles: [
+          ['bannerUrl', 'TEXT'],
+          ['dbUrl', 'TEXT'],
+          ['dbAuthToken', 'TEXT'],
+          ['mercadopago_webhook_secret', 'TEXT'],
+        ],
+        ...STORE_MIGRATION_COLUMNS,
+      }
+    : STORE_MIGRATION_COLUMNS;
+
+  const tables = Object.keys(migrationMap);
+  const pragmaResults = await executeRawBatch(
+    url,
+    token,
+    tables.map(t => ({ q: `PRAGMA table_info(${t})` }))
+  );
+
+  const alterStmts: { q: string }[] = [];
+  tables.forEach((table, idx) => {
+    const existingCols = getColumnNamesFromResult(pragmaResults[idx]);
+    if (existingCols.length === 0) return;
+    for (const [col, colDef] of migrationMap[table]) {
+      if (!existingCols.includes(col)) {
+        alterStmts.push({ q: `ALTER TABLE ${table} ADD COLUMN ${col} ${colDef}` });
+      }
+    }
+  });
+
+  if (alterStmts.length > 0) {
+    // Run sequentially or ignoring duplicate column errors gracefully
+    for (const stmt of alterStmts) {
+      try {
+        await executeRawBatch(url, token, [stmt]);
+      } catch (e) {
+        console.warn('Migration column warning:', e);
+      }
+    }
+  }
+
+  await executeRawBatch(
+    url,
+    token,
+    INDEX_STATEMENTS.map(q => ({ q }))
+  );
+}
 
 async function ensureSchema() {
   if (schemaInitializedVersion === CURRENT_SCHEMA_VERSION) return;
+  try {
+    if (typeof window !== 'undefined' && localStorage.getItem(MAIN_SCHEMA_CACHE_KEY) === '1') {
+      schemaInitializedVersion = CURRENT_SCHEMA_VERSION;
+      return;
+    }
+  } catch {}
   if (initializationPromise) return initializationPromise;
 
   initializationPromise = (async () => {
     try {
-      for (const statement of SCHEMA_STATEMENTS) {
-        await client.execute(statement);
-      }
-      
-      // Migration: Add new columns if they don't exist
-      try {
-          const tableInfo = await client.execute(`PRAGMA table_info(store_profiles)`);
-          const columns = tableInfo.rows.map((row: any) => row.name);
-          
-          if (!columns.includes('dbUrl')) {
-              try { await client.execute(`ALTER TABLE store_profiles ADD COLUMN dbUrl TEXT`); } catch (e) { console.warn(e); }
-          }
-          if (!columns.includes('dbAuthToken')) {
-              try { await client.execute(`ALTER TABLE store_profiles ADD COLUMN dbAuthToken TEXT`); } catch (e) { console.warn(e); }
-          }
-          if (!columns.includes('mercadopago_webhook_secret')) {
-              try { await client.execute(`ALTER TABLE store_profiles ADD COLUMN mercadopago_webhook_secret TEXT`); } catch (e) { console.warn(e); }
-          }
-
-          const ordersTableInfo = await client.execute(`PRAGMA table_info(orders)`);
-          const orderColumns = ordersTableInfo.rows.map((row: any) => row.name);
-          
-          if (!orderColumns.includes('deliveryDriverId')) {
-              try { await client.execute(`ALTER TABLE orders ADD COLUMN deliveryDriverId TEXT`); } catch (e) { console.warn(e); }
-          }
-          if (!orderColumns.includes('paymentDetails')) {
-              try { await client.execute(`ALTER TABLE orders ADD COLUMN paymentDetails TEXT`); } catch (e) { console.warn(e); }
-          }
-          if (!orderColumns.includes('isSynced')) {
-              try { await client.execute(`ALTER TABLE orders ADD COLUMN isSynced INTEGER DEFAULT 0`); } catch (e) { console.warn(e); }
-          }
-          if (!orderColumns.includes('session_id')) {
-              try { await client.execute(`ALTER TABLE orders ADD COLUMN session_id TEXT`); } catch (e) { console.warn(e); }
-          }
-          if (!orderColumns.includes('stockDeducted')) {
-              try { 
-                  await client.execute(`ALTER TABLE orders ADD COLUMN stockDeducted INTEGER DEFAULT 1`); 
-              } catch (e) { 
-                  console.warn("Failed to add stockDeducted column:", e); 
-              }
-          }
-          if (!orderColumns.includes('referencePoint')) {
-              try { await client.execute(`ALTER TABLE orders ADD COLUMN referencePoint TEXT`); } catch (e) { console.warn(e); }
-          }
-          if (!orderColumns.includes('originAddress')) {
-              try { await client.execute(`ALTER TABLE orders ADD COLUMN originAddress TEXT`); } catch (e) { console.warn(e); }
-          }
-          if (!orderColumns.includes('displayId')) {
-              try { await client.execute(`ALTER TABLE orders ADD COLUMN displayId TEXT`); } catch (e) { console.warn(e); }
-          }
-          if (!orderColumns.includes('customerId')) {
-              try { await client.execute(`ALTER TABLE orders ADD COLUMN customerId TEXT`); } catch (e) { console.warn(e); }
-          }
-          if (!orderColumns.includes('deliveryFee')) {
-              try { await client.execute(`ALTER TABLE orders ADD COLUMN deliveryFee REAL`); } catch (e) { console.warn(e); }
-          }
-          if (!orderColumns.includes('serviceFee')) {
-              try { await client.execute(`ALTER TABLE orders ADD COLUMN serviceFee REAL`); } catch (e) { console.warn(e); }
-          }
-          if (!orderColumns.includes('customerCpf')) {
-              try { await client.execute(`ALTER TABLE orders ADD COLUMN customerCpf TEXT`); } catch (e) { console.warn(e); }
-          }
-          if (!orderColumns.includes('updatedAt')) {
-              try { await client.execute(`ALTER TABLE orders ADD COLUMN updatedAt INTEGER`); } catch (e) { console.warn(e); }
-          }
-          if (!orderColumns.includes('hasReturn')) {
-              try { await client.execute(`ALTER TABLE orders ADD COLUMN hasReturn INTEGER DEFAULT 0`); } catch (e) { console.warn(e); }
-          }
-          if (!orderColumns.includes('returnStatus')) {
-              try { await client.execute(`ALTER TABLE orders ADD COLUMN returnStatus TEXT`); } catch (e) { console.warn(e); }
-          }
-
-          const productsTableInfo = await client.execute(`PRAGMA table_info(products)`);
-          const productColumns = productsTableInfo.rows.map((row: any) => row.name);
-          
-          if (!productColumns.includes('stock')) {
-              try { await client.execute(`ALTER TABLE products ADD COLUMN stock REAL`); } catch (e) { console.warn(e); }
-          }
-          if (!productColumns.includes('costPrice')) {
-              try { await client.execute(`ALTER TABLE products ADD COLUMN costPrice REAL DEFAULT 0`); } catch (e) { console.warn(e); }
-          }
-          if (!productColumns.includes('showInMenu')) {
-              try { await client.execute(`ALTER TABLE products ADD COLUMN showInMenu INTEGER DEFAULT 1`); } catch (e) { console.warn(e); }
-          }
-          if (!productColumns.includes('fractions')) {
-              try { await client.execute(`ALTER TABLE products ADD COLUMN fractions INTEGER`); } catch (e) { console.warn(e); }
-          }
-          if (!productColumns.includes('units')) {
-              try { await client.execute(`ALTER TABLE products ADD COLUMN units INTEGER`); } catch (e) { console.warn(e); }
-          }
-          if (!productColumns.includes('fractionPrice')) {
-              try { await client.execute(`ALTER TABLE products ADD COLUMN fractionPrice REAL`); } catch (e) { console.warn(e); }
-          }
-          if (!productColumns.includes('ncm')) {
-              try { await client.execute(`ALTER TABLE products ADD COLUMN ncm TEXT`); } catch (e) { console.warn(e); }
-          }
-          if (!productColumns.includes('cfop')) {
-              try { await client.execute(`ALTER TABLE products ADD COLUMN cfop TEXT`); } catch (e) { console.warn(e); }
-          }
-          if (!productColumns.includes('icms_situacao_tributaria')) {
-              try { await client.execute(`ALTER TABLE products ADD COLUMN icms_situacao_tributaria TEXT`); } catch (e) { console.warn(e); }
-          }
-          if (!productColumns.includes('complements')) {
-              try { await client.execute(`ALTER TABLE products ADD COLUMN complements TEXT`); } catch (e) { console.warn(e); }
-          }
-          if (!productColumns.includes('isCombo')) {
-              try { await client.execute(`ALTER TABLE products ADD COLUMN isCombo INTEGER DEFAULT 0`); } catch (e) { console.warn(e); }
-          }
-          if (!productColumns.includes('comboItems')) {
-              try { await client.execute(`ALTER TABLE products ADD COLUMN comboItems TEXT`); } catch (e) { console.warn(e); }
-          }
-          if (!productColumns.includes('featuredDays')) {
-              try { await client.execute(`ALTER TABLE products ADD COLUMN featuredDays TEXT`); } catch (e) { console.warn(e); }
-          }
-          if (!productColumns.includes('imageUrl2')) {
-              try { await client.execute(`ALTER TABLE products ADD COLUMN imageUrl2 TEXT`); } catch (e) { console.warn(e); }
-          }
-
-          const cashMovementsTableInfo = await client.execute(`PRAGMA table_info(cash_movements)`);
-          const cashMovementsColumns = cashMovementsTableInfo.rows.map((row: any) => row.name);
-          
-          if (!cashMovementsColumns.includes('session_id')) {
-              try { await client.execute(`ALTER TABLE cash_movements ADD COLUMN session_id TEXT`); } catch (e) { console.warn(e); }
-          }
-          
-          const waitstaffTableInfo = await client.execute(`PRAGMA table_info(waitstaff)`);
-          const waitstaffColumns = waitstaffTableInfo.rows.map((row: any) => row.name);
-          
-          if (!waitstaffColumns.includes('phone')) {
-              try { await client.execute(`ALTER TABLE waitstaff ADD COLUMN phone TEXT`); } catch (e) { console.warn(e); }
-          }
-
-          const customersTableInfo = await client.execute(`PRAGMA table_info(customers)`);
-          const customerColumns = customersTableInfo.rows.map((row: any) => row.name);
-
-          if (!customerColumns.includes('cpf')) {
-              try { await client.execute(`ALTER TABLE customers ADD COLUMN cpf TEXT`); } catch (e) { console.warn(e); }
-          }
-          if (!customerColumns.includes('address')) {
-              try { await client.execute(`ALTER TABLE customers ADD COLUMN address TEXT`); } catch (e) { console.warn(e); }
-          }
-          if (!customerColumns.includes('referencePoint')) {
-              try { await client.execute(`ALTER TABLE customers ADD COLUMN referencePoint TEXT`); } catch (e) { console.warn(e); }
-          }
-          
-          for (const statement of INDEX_STATEMENTS) {
-              try { await client.execute(statement); } catch (e) { console.warn(e); }
-          }
-      } catch (e) {
-          console.warn("Migration check failed (safe to ignore if columns exist):", e);
-      }
-
+      await runSchemaMigration(getTursoUrl(), getTursoAuthToken(), true);
       schemaInitializedVersion = CURRENT_SCHEMA_VERSION;
+      try {
+        if (typeof window !== 'undefined') {
+          localStorage.setItem(MAIN_SCHEMA_CACHE_KEY, '1');
+        }
+      } catch {}
     } catch (err) {
       console.error("Erro no Turso Schema:", err);
       initializationPromise = null;
@@ -482,22 +503,41 @@ class TursoBridge {
   private static initializedStores = new Set<string>();
   private static initializationPromises = new Map<string, Promise<void>>();
 
+  private static isStoreSchemaCached(initKey: string): boolean {
+      if (TursoBridge.initializedStores.has(initKey)) return true;
+      try {
+          if (typeof window !== 'undefined' && localStorage.getItem(`turso_schema_store_${initKey}`) === '1') {
+              TursoBridge.initializedStores.add(initKey);
+              return true;
+          }
+      } catch {}
+      return false;
+  }
+
+  private static markStoreSchemaCached(initKey: string) {
+      TursoBridge.initializedStores.add(initKey);
+      try {
+          if (typeof window !== 'undefined') {
+              localStorage.setItem(`turso_schema_store_${initKey}`, '1');
+          }
+      } catch {}
+  }
+
   static connectToStore(url: string, token: string) {
       TursoBridge.storeDbUrl = url;
       TursoBridge.storeDbToken = token;
-      console.log("Conectado ao banco da loja:", url);
 
-      // Trigger schema check for this new connection
       const initKey = url + TursoBridge.SCHEMA_VERSION;
+      if (TursoBridge.isStoreSchemaCached(initKey)) return;
+
       if (!TursoBridge.initializationPromises.has(initKey)) {
           const instance = new TursoBridge();
           TursoBridge.initializationPromises.set(initKey, instance.ensureStoreSchema(url, token));
       }
       
       TursoBridge.initializationPromises.get(initKey)?.then(() => {
-          TursoBridge.initializedStores.add(initKey);
+          TursoBridge.markStoreSchemaCached(initKey);
           TursoBridge.initializationPromises.delete(initKey);
-          console.log("Schema da loja inicializado com sucesso");
       }).catch(err => {
           console.error("Falha ao inicializar schema da loja:", err);
           TursoBridge.initializationPromises.delete(initKey);
@@ -507,151 +547,11 @@ class TursoBridge {
   static disconnectStore() {
       TursoBridge.storeDbUrl = null;
       TursoBridge.storeDbToken = null;
-      console.log("Desconectado do banco da loja (usando principal)");
   }
 
   private async ensureStoreSchema(url: string, token: string) {
-      console.log("Iniciando verificação de schema para:", url);
       try {
-          for (const statement of SCHEMA_STATEMENTS) {
-              // Skip store_profiles for store DBs as it lives in Main DB
-              if (statement.includes('CREATE TABLE IF NOT EXISTS store_profiles')) continue;
-              
-              await this.executeSqlCustom(url, token, statement);
-          }
-
-          // Store DB Migrations
-          try {
-            const ordersTableInfo = await this.executeSqlCustom(url, token, `PRAGMA table_info(orders)`);
-            const orderColumns = ordersTableInfo.rows.map((row: any) => row.name);
-            
-            if (!orderColumns.includes('deliveryDriverId')) {
-                try { await this.executeSqlCustom(url, token, `ALTER TABLE orders ADD COLUMN deliveryDriverId TEXT`); } catch (e) { console.warn(e); }
-            }
-            if (!orderColumns.includes('paymentDetails')) {
-                try { await this.executeSqlCustom(url, token, `ALTER TABLE orders ADD COLUMN paymentDetails TEXT`); } catch (e) { console.warn(e); }
-            }
-            if (!orderColumns.includes('isSynced')) {
-                try { await this.executeSqlCustom(url, token, `ALTER TABLE orders ADD COLUMN isSynced INTEGER DEFAULT 0`); } catch (e) { console.warn(e); }
-            }
-            if (!orderColumns.includes('session_id')) {
-                try { await this.executeSqlCustom(url, token, `ALTER TABLE orders ADD COLUMN session_id TEXT`); } catch (e) { console.warn(e); }
-            }
-            if (!orderColumns.includes('stockDeducted')) {
-                try { await this.executeSqlCustom(url, token, `ALTER TABLE orders ADD COLUMN stockDeducted INTEGER DEFAULT 1`); } catch (e) { console.warn(e); }
-            }
-            if (!orderColumns.includes('referencePoint')) {
-                try { await this.executeSqlCustom(url, token, `ALTER TABLE orders ADD COLUMN referencePoint TEXT`); } catch (e) { console.warn(e); }
-            }
-            if (!orderColumns.includes('originAddress')) {
-                try { await this.executeSqlCustom(url, token, `ALTER TABLE orders ADD COLUMN originAddress TEXT`); } catch (e) { console.warn(e); }
-            }
-            if (!orderColumns.includes('displayId')) {
-                try { await this.executeSqlCustom(url, token, `ALTER TABLE orders ADD COLUMN displayId TEXT`); } catch (e) { console.warn(e); }
-            }
-            if (!orderColumns.includes('customerId')) {
-                try { await this.executeSqlCustom(url, token, `ALTER TABLE orders ADD COLUMN customerId TEXT`); } catch (e) { console.warn(e); }
-            }
-            if (!orderColumns.includes('deliveryFee')) {
-                try { await this.executeSqlCustom(url, token, `ALTER TABLE orders ADD COLUMN deliveryFee REAL`); } catch (e) { console.warn(e); }
-            }
-            if (!orderColumns.includes('serviceFee')) {
-                try { await this.executeSqlCustom(url, token, `ALTER TABLE orders ADD COLUMN serviceFee REAL`); } catch (e) { console.warn(e); }
-            }
-            if (!orderColumns.includes('customerCpf')) {
-                try { await this.executeSqlCustom(url, token, `ALTER TABLE orders ADD COLUMN customerCpf TEXT`); } catch (e) { console.warn(e); }
-            }
-            if (!orderColumns.includes('updatedAt')) {
-                try { await this.executeSqlCustom(url, token, `ALTER TABLE orders ADD COLUMN updatedAt INTEGER`); } catch (e) { console.warn(e); }
-            }
-            if (!orderColumns.includes('hasReturn')) {
-                try { await this.executeSqlCustom(url, token, `ALTER TABLE orders ADD COLUMN hasReturn INTEGER DEFAULT 0`); } catch (e) { console.warn(e); }
-            }
-            if (!orderColumns.includes('returnStatus')) {
-                try { await this.executeSqlCustom(url, token, `ALTER TABLE orders ADD COLUMN returnStatus TEXT`); } catch (e) { console.warn(e); }
-            }
-
-            const productsTableInfo = await this.executeSqlCustom(url, token, `PRAGMA table_info(products)`);
-            const productColumns = productsTableInfo.rows.map((row: any) => row.name);
-            
-            if (!productColumns.includes('stock')) {
-                try { await this.executeSqlCustom(url, token, `ALTER TABLE products ADD COLUMN stock REAL`); } catch (e) { console.warn(e); }
-            }
-            if (!productColumns.includes('costPrice')) {
-                try { await this.executeSqlCustom(url, token, `ALTER TABLE products ADD COLUMN costPrice REAL DEFAULT 0`); } catch (e) { console.warn(e); }
-            }
-            if (!productColumns.includes('complements')) {
-                try { await this.executeSqlCustom(url, token, `ALTER TABLE products ADD COLUMN complements TEXT`); } catch (e) { console.warn(e); }
-            }
-            if (!productColumns.includes('showInMenu')) {
-                try { await this.executeSqlCustom(url, token, `ALTER TABLE products ADD COLUMN showInMenu INTEGER DEFAULT 1`); } catch (e) { console.warn(e); }
-            }
-            if (!productColumns.includes('fractions')) {
-                try { await this.executeSqlCustom(url, token, `ALTER TABLE products ADD COLUMN fractions INTEGER`); } catch (e) { console.warn(e); }
-            }
-            if (!productColumns.includes('units')) {
-                try { await this.executeSqlCustom(url, token, `ALTER TABLE products ADD COLUMN units INTEGER`); } catch (e) { console.warn(e); }
-            }
-            if (!productColumns.includes('fractionPrice')) {
-                try { await this.executeSqlCustom(url, token, `ALTER TABLE products ADD COLUMN fractionPrice REAL`); } catch (e) { console.warn(e); }
-            }
-            if (!productColumns.includes('ncm')) {
-                try { await this.executeSqlCustom(url, token, `ALTER TABLE products ADD COLUMN ncm TEXT`); } catch (e) { console.warn(e); }
-            }
-            if (!productColumns.includes('cfop')) {
-                try { await this.executeSqlCustom(url, token, `ALTER TABLE products ADD COLUMN cfop TEXT`); } catch (e) { console.warn(e); }
-            }
-            if (!productColumns.includes('icms_situacao_tributaria')) {
-                try { await this.executeSqlCustom(url, token, `ALTER TABLE products ADD COLUMN icms_situacao_tributaria TEXT`); } catch (e) { console.warn(e); }
-            }
-            if (!productColumns.includes('isCombo')) {
-                try { await this.executeSqlCustom(url, token, `ALTER TABLE products ADD COLUMN isCombo INTEGER DEFAULT 0`); } catch (e) { console.warn(e); }
-            }
-            if (!productColumns.includes('comboItems')) {
-                try { await this.executeSqlCustom(url, token, `ALTER TABLE products ADD COLUMN comboItems TEXT`); } catch (e) { console.warn(e); }
-            }
-            if (!productColumns.includes('featuredDays')) {
-                try { await this.executeSqlCustom(url, token, `ALTER TABLE products ADD COLUMN featuredDays TEXT`); } catch (e) { console.warn(e); }
-            }
-            if (!productColumns.includes('imageUrl2')) {
-                try { await this.executeSqlCustom(url, token, `ALTER TABLE products ADD COLUMN imageUrl2 TEXT`); } catch (e) { console.warn(e); }
-            }
-
-            const cashMovementsTableInfo = await this.executeSqlCustom(url, token, `PRAGMA table_info(cash_movements)`);
-            const cashMovementsColumns = cashMovementsTableInfo.rows.map((row: any) => row.name);
-            
-            if (!cashMovementsColumns.includes('session_id')) {
-                try { await this.executeSqlCustom(url, token, `ALTER TABLE cash_movements ADD COLUMN session_id TEXT`); } catch (e) { console.warn(e); }
-            }
-            
-            const waitstaffTableInfo = await this.executeSqlCustom(url, token, `PRAGMA table_info(waitstaff)`);
-            const waitstaffColumns = waitstaffTableInfo.rows.map((row: any) => row.name);
-            
-            if (!waitstaffColumns.includes('phone')) {
-                try { await this.executeSqlCustom(url, token, `ALTER TABLE waitstaff ADD COLUMN phone TEXT`); } catch (e) { console.warn(e); }
-            }
-
-            const customersTableInfo = await this.executeSqlCustom(url, token, `PRAGMA table_info(customers)`);
-            const customerColumns = customersTableInfo.rows.map((row: any) => row.name);
-
-            if (!customerColumns.includes('cpf')) {
-                try { await this.executeSqlCustom(url, token, `ALTER TABLE customers ADD COLUMN cpf TEXT`); } catch (e) { console.warn(e); }
-            }
-            if (!customerColumns.includes('address')) {
-                try { await this.executeSqlCustom(url, token, `ALTER TABLE customers ADD COLUMN address TEXT`); } catch (e) { console.warn(e); }
-            }
-            if (!customerColumns.includes('referencePoint')) {
-                try { await this.executeSqlCustom(url, token, `ALTER TABLE customers ADD COLUMN referencePoint TEXT`); } catch (e) { console.warn(e); }
-            }
-
-            for (const statement of INDEX_STATEMENTS) {
-                try { await this.executeSqlCustom(url, token, statement); } catch (e) { console.warn(e); }
-            }
-          } catch (e) {
-             console.warn("Store Migration check failed:", e);
-          }
-
-          console.log("Schema verificado na loja:", url);
+          await runSchemaMigration(url, token, false);
       } catch (err) {
           console.error("Erro ao criar schema na loja:", err);
           throw err;
@@ -667,22 +567,19 @@ class TursoBridge {
   // ... (rest of methods)
 
   private async executeQuery(sql: string, args: any[]) {
-      // Determine which DB to use
-      // store_profiles ALWAYS goes to Main DB
       const useStoreDb = TursoBridge.storeDbUrl && TursoBridge.storeDbToken && this.tableName !== 'store_profiles';
       
       const targetUrl = useStoreDb ? TursoBridge.storeDbUrl! : getTursoUrl();
       const targetToken = useStoreDb ? TursoBridge.storeDbToken! : getTursoAuthToken();
 
-      // Ensure schema if connecting to a store DB for the first time
       const initKey = targetUrl + TursoBridge.SCHEMA_VERSION;
-      if (useStoreDb && !TursoBridge.initializedStores.has(initKey)) {
+      if (useStoreDb && !TursoBridge.isStoreSchemaCached(initKey)) {
           if (!TursoBridge.initializationPromises.has(initKey)) {
               TursoBridge.initializationPromises.set(initKey, this.ensureStoreSchema(targetUrl, targetToken));
           }
           try {
               await TursoBridge.initializationPromises.get(initKey);
-              TursoBridge.initializedStores.add(initKey);
+              TursoBridge.markStoreSchemaCached(initKey);
           } catch (e) {
               console.error("Falha na inicialização do schema da loja", e);
           } finally {
@@ -690,7 +587,6 @@ class TursoBridge {
           }
       }
 
-      // We need to use a custom executeSql that accepts URL/Token
       return this.executeSqlCustom(targetUrl, targetToken, sql, args);
   }
 
@@ -919,7 +815,7 @@ class TursoBridge {
 
   async maybeSingle() {
     this.limitCount = 1;
-    await ensureSchema();
+    if (this.tableName === 'store_profiles') await ensureSchema();
     const { data, error } = await this.get();
     if (error) return { data: null, error };
     return { data: data && data.length > 0 ? data[0] : null, error: null };
@@ -998,6 +894,10 @@ class TursoBridge {
 
         if (!valCopy.id && (['store_profiles', 'waitstaff', 'products', 'customers', 'cash_movements', 'register_sessions'].includes(this.tableName))) {
              valCopy.id = (typeof crypto !== 'undefined' && crypto.randomUUID) ? crypto.randomUUID() : Math.random().toString(36).substr(2, 9);
+        }
+
+        if (this.tableName === 'products' && valCopy.isactive !== undefined && valCopy.isActive === undefined) {
+          valCopy.isActive = valCopy.isactive;
         }
 
         // Filter and sanitize object keys based on allowed columns in the table definition
@@ -1117,6 +1017,10 @@ class TursoBridge {
       const valCopy = { ...values };
       if (this.tableName === 'orders') valCopy.updatedAt = Date.now();
       
+      if (this.tableName === 'products' && valCopy.isactive !== undefined && valCopy.isActive === undefined) {
+        valCopy.isActive = valCopy.isactive;
+      }
+
       // Filter and sanitize object keys based on allowed columns in the table definition
       const allowedColumns = TABLE_COLUMNS[this.tableName];
       if (allowedColumns) {
@@ -1306,15 +1210,14 @@ class TursoBridge {
       const targetUrl = useStoreDb ? TursoBridge.storeDbUrl! : getTursoUrl();
       const targetToken = useStoreDb ? TursoBridge.storeDbToken! : getTursoAuthToken();
 
-      // Ensure schema if connecting to a store DB for the first time
       const initKey = targetUrl + TursoBridge.SCHEMA_VERSION;
-      if (useStoreDb && !TursoBridge.initializedStores.has(initKey)) {
+      if (useStoreDb && !TursoBridge.isStoreSchemaCached(initKey)) {
           if (!TursoBridge.initializationPromises.has(initKey)) {
               TursoBridge.initializationPromises.set(initKey, this.ensureStoreSchema(targetUrl, targetToken));
           }
           try {
               await TursoBridge.initializationPromises.get(initKey);
-              TursoBridge.initializedStores.add(initKey);
+              TursoBridge.markStoreSchemaCached(initKey);
           } catch (e) {
               console.error("Falha na inicialização do schema da loja", e);
           } finally {
@@ -1491,6 +1394,58 @@ class TursoBridge {
       } catch (err) {
           console.error("Error cleaning up old data:", err);
       }
+  }
+
+  /**
+   * Atomically adjusts stock for multiple products in a single Turso HTTP batch request,
+   * eliminating N+1 SELECT+UPDATE roundtrips and preventing race conditions.
+   */
+  async batchStockUpdates(
+    adjustments: Map<string, number> | { productId: string; diff: number }[],
+    options: { toggleActive?: boolean } = {}
+  ): Promise<Map<string, { stock: number; isActive: boolean }>> {
+    const entries: { productId: string; diff: number }[] = Array.isArray(adjustments)
+      ? adjustments.filter(a => a.diff !== 0)
+      : Array.from(adjustments.entries())
+          .filter(([, diff]) => diff !== 0)
+          .map(([productId, diff]) => ({ productId, diff }));
+
+    const resultMap = new Map<string, { stock: number; isActive: boolean }>();
+    if (entries.length === 0) return resultMap;
+
+    const batchBridge = new TursoBridge();
+    batchBridge.tableName = 'products';
+
+    const statements = entries.map(({ productId, diff }) => {
+      if (options.toggleActive) {
+        return {
+          q: `UPDATE products SET stock = stock + ?, isActive = CASE WHEN (stock + ?) <= 0 THEN 0 ELSE 1 END WHERE id = ? AND stock IS NOT NULL`,
+          params: [diff, diff, productId],
+        };
+      }
+      return {
+        q: `UPDATE products SET stock = stock + ? WHERE id = ? AND stock IS NOT NULL`,
+        params: [diff, productId],
+      };
+    });
+
+    await batchBridge.executeBatch(statements);
+
+    // Fetch updated stock states in 1 single query to synchronize local state accurately
+    const ids = entries.map(e => e.productId);
+    const { data } = await this.from('products').select('id, stock, isActive').in('id', ids);
+    if (Array.isArray(data)) {
+      for (const row of data) {
+        if (row.stock != null) {
+          resultMap.set(String(row.id), {
+            stock: Number(row.stock),
+            isActive: Boolean(row.isActive),
+          });
+        }
+      }
+    }
+
+    return resultMap;
   }
 }
 

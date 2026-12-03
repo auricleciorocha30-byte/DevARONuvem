@@ -3,20 +3,7 @@ import React, { useMemo, useState, useEffect } from 'react';
 import { Order, OrderStatus } from '../types';
 import { ChefHat, Clock, Utensils, ShoppingBag, Truck, CheckCircle, Hash, DollarSign, MapPin, Scale } from 'lucide-react';
 import InstallPrompt from '../components/InstallPrompt';
-
-const getComboItems = (comboItems: any): any[] => {
-  if (!comboItems) return [];
-  if (Array.isArray(comboItems)) return comboItems;
-  if (typeof comboItems === 'string') {
-    try {
-      return JSON.parse(comboItems);
-    } catch (e) {
-      console.warn("Error parsing comboItems:", e);
-      return [];
-    }
-  }
-  return [];
-};
+import { getComboItems } from '../lib/formatters';
 
 interface Props {
   orders: Order[];

@@ -22,10 +22,13 @@ import {
   MessageCircle,
   WifiOff,
   QrCode,
-  AlertTriangle
+  AlertTriangle,
+  MapPin,
+  Check
 } from 'lucide-react';
 import { Order, OrderStatus, Waitstaff, StoreSettings } from '../types';
-import { supabase } from '../lib/supabase';
+import { getCardFeeRate } from '../lib/formatters';
+import { calculateDistanceDeliveryFee, lookupCep } from '../lib/deliveryFee';
 import InstallPrompt from '../components/InstallPrompt';
 import ManagerPasswordModal from '../components/ManagerPasswordModal';
 
@@ -56,7 +59,6 @@ const AttendantPanel: React.FC<Props> = ({ adminUser, onSelectTable, orders, set
   const [activeTab, setActiveTab] = useState<'MAPA' | 'PEDIDOS'>('MAPA');
   const [printOrder, setPrintOrder] = useState<any | null>(null);
   const [isUpdating, setIsUpdating] = useState<string | null>(null);
-  const [currentSession, setCurrentSession] = useState<any | null>(null);
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const [generatedPix, setGeneratedPix] = useState<{ qr_code: string; qr_code_base64: string; id: string, amount: number, tableNum: string } | null>(null);
   const [isGeneratingPix, setIsGeneratingPix] = useState(false);
@@ -74,27 +76,106 @@ const AttendantPanel: React.FC<Props> = ({ adminUser, onSelectTable, orders, set
   const [attendantInstallments, setAttendantInstallments] = useState(1);
   const [attendantApplyFee, setAttendantApplyFee] = useState(true);
 
+  const [showDeliveryCalcModal, setShowDeliveryCalcModal] = useState(false);
+  const [calcCep, setCalcCep] = useState('');
+  const [calcStreet, setCalcStreet] = useState('');
+  const [calcNumber, setCalcNumber] = useState('');
+  const [calcNeighborhood, setCalcNeighborhood] = useState('');
+  const [calcCity, setCalcCity] = useState('');
+  const [calcHasReturn, setCalcHasReturn] = useState(false);
+  const [isCalcCepLoading, setIsCalcCepLoading] = useState(false);
+  const [isCalcFeeLoading, setIsCalcFeeLoading] = useState(false);
+  const [calcFeeResult, setCalcFeeResult] = useState<{ fee: number; distanceKm?: number; isFreeByTolerance?: boolean } | null>(null);
+  const [calcFeeError, setCalcFeeError] = useState<string | null>(null);
+
   useEffect(() => {
     if (!paymentModalData) {
       setIsSplitMode(false);
       setSplitPayments([]);
       setPendingPaymentConfirm(null);
+      setAttendantInstallments(1);
+      setAttendantApplyFee(true);
     }
   }, [paymentModalData]);
   
   const tables = Array.from({ length: settings.tableCount || 30 }, (_, i) => (i + 1).toString());
 
-  useEffect(() => {
-    if (adminUser) {
-        supabase.from('register_sessions')
-            .select('*')
-            .eq('store_id', adminUser.store_id)
-            .eq('waitstaff_id', adminUser.id)
-            .eq('status', 'OPEN')
-            .maybeSingle()
-            .then(({ data }) => setCurrentSession(data));
+  const handleCalcCepChange = async (value: string) => {
+    setCalcCep(value);
+    setCalcFeeResult(null);
+    setCalcFeeError(null);
+    const cleanCep = value.replace(/\D/g, '');
+    if (cleanCep.length === 8) {
+      setIsCalcCepLoading(true);
+      try {
+        const res = await lookupCep(cleanCep);
+        if (res) {
+          setCalcStreet(res.street || '');
+          setCalcNeighborhood(res.neighborhood || '');
+          setCalcCity(res.city || '');
+        }
+      } finally {
+        setIsCalcCepLoading(false);
+      }
     }
-  }, [adminUser]);
+  };
+
+  const handleCalculateAttendantFee = async () => {
+    const destParts = [calcStreet, calcNumber, calcNeighborhood, calcCity].filter(Boolean).join(', ');
+    if (!destParts.trim()) {
+      setCalcFeeError('Informe CEP ou rua e número para calcular.');
+      return;
+    }
+    setIsCalcFeeLoading(true);
+    setCalcFeeError(null);
+    setCalcFeeResult(null);
+    try {
+      const result = await calculateDistanceDeliveryFee({
+        settings,
+        destinationAddress: destParts,
+        structuredDestination: {
+          street: calcStreet,
+          number: calcNumber,
+          neighborhood: calcNeighborhood,
+          city: calcCity,
+        },
+        hasReturn: calcHasReturn,
+      });
+      if (!result.success) {
+        setCalcFeeError(result.error || 'Não foi possível calcular a taxa.');
+      } else {
+        setCalcFeeResult({
+          fee: result.fee,
+          distanceKm: result.distanceKm,
+          isFreeByTolerance: result.isFreeByTolerance,
+        });
+      }
+    } catch {
+      setCalcFeeError('Erro ao calcular taxa de entrega.');
+    } finally {
+      setIsCalcFeeLoading(false);
+    }
+  };
+
+  const handleLaunchDeliveryWithCalculatedFee = () => {
+    try {
+      sessionStorage.setItem(
+        'attendant_prefill_delivery',
+        JSON.stringify({
+          cep: calcCep,
+          street: calcStreet,
+          number: calcNumber,
+          neighborhood: calcNeighborhood,
+          city: calcCity,
+          fee: calcFeeResult ? calcFeeResult.fee : null,
+          distanceKm: calcFeeResult?.distanceKm ?? null,
+          hasReturn: calcHasReturn,
+        })
+      );
+    } catch {}
+    setShowDeliveryCalcModal(false);
+    handleQuickOrder('ENTREGA');
+  };
 
   // Se não houver usuário logado, redireciona para o login da loja atual
   if (!adminUser) {
@@ -441,13 +522,32 @@ const AttendantPanel: React.FC<Props> = ({ adminUser, onSelectTable, orders, set
               </p>
             </div>
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <InstallPrompt appType="atendente" />
-            <button onClick={() => handleQuickOrder('COMANDA')} className="flex items-center gap-2 px-4 py-3 bg-white/10 rounded-2xl hover:bg-white/20 font-bold text-xs">
-              <Tag size={18} /> Comanda
+            <button onClick={() => handleQuickOrder('COMANDA')} className="flex items-center gap-2 px-3.5 py-3 bg-white/10 rounded-2xl hover:bg-white/20 font-bold text-xs active:scale-95 transition-all">
+              <Tag size={17} /> Comanda
             </button>
+            <button onClick={() => handleQuickOrder('BALCAO')} className="flex items-center gap-2 px-3.5 py-3 bg-blue-500/20 border border-blue-400/30 rounded-2xl hover:bg-blue-500/30 font-bold text-xs active:scale-95 transition-all">
+              <ShoppingBag size={17} /> Viagem
+            </button>
+            <button onClick={() => handleQuickOrder('ENTREGA')} className="flex items-center gap-2 px-3.5 py-3 bg-emerald-500/20 border border-emerald-400/30 rounded-2xl hover:bg-emerald-500/30 font-bold text-xs active:scale-95 transition-all">
+              <Truck size={17} /> Entrega
+            </button>
+            {settings.isDeliveryFeeActive && (
+              <button
+                onClick={() => {
+                  setCalcFeeResult(null);
+                  setCalcFeeError(null);
+                  setShowDeliveryCalcModal(true);
+                }}
+                className="flex items-center gap-2 px-3.5 py-3 bg-secondary/90 hover:bg-secondary rounded-2xl font-bold text-xs active:scale-95 transition-all shadow-sm"
+                title="Consultar Taxa de Entrega"
+              >
+                <MapPin size={17} /> Taxa
+              </button>
+            )}
             <button onClick={onLogout} className="p-3 bg-red-500/10 text-red-400 rounded-2xl hover:bg-red-500 hover:text-white transition-all">
-              <LogOut size={24} />
+              <LogOut size={22} />
             </button>
           </div>
         </header>
@@ -548,7 +648,7 @@ const AttendantPanel: React.FC<Props> = ({ adminUser, onSelectTable, orders, set
                   <div>
                     <div className="flex items-center gap-2 mb-1">
                         <span className={`text-[9px] font-black px-2 py-0.5 rounded-full uppercase tracking-widest ${order.type === 'MESA' ? 'bg-blue-100 text-blue-600' : order.type === 'COMANDA' ? 'bg-purple-100 text-purple-600' : 'bg-orange-100 text-orange-600'}`}>
-                            {order.type} {(order.type === 'MESA' || order.type === 'COMANDA') && order.tableNumber && `• ${order.type === 'MESA' ? 'Mesa' : 'Cmd'} ${order.tableNumber}`}
+                            {order.type === 'BALCAO' ? 'VIAGEM' : order.type} {(order.type === 'MESA' || order.type === 'COMANDA') && order.tableNumber && `• ${order.type === 'MESA' ? 'Mesa' : 'Cmd'} ${order.tableNumber}`}
                         </span>
                     </div>
                     <h3 className="font-bold text-primary truncate text-lg">
@@ -571,7 +671,7 @@ const AttendantPanel: React.FC<Props> = ({ adminUser, onSelectTable, orders, set
                      )}
                      <div className="flex justify-between">
                         <span className="font-bold uppercase tracking-wider">Hora:</span>
-                        <span>{new Date(order.createdAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</span>
+                        <span className="tabular-nums">{new Date(order.createdAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</span>
                      </div>
                      {order.paymentMethod && (
                         <div className="flex justify-between">
@@ -605,6 +705,12 @@ const AttendantPanel: React.FC<Props> = ({ adminUser, onSelectTable, orders, set
                            <span className="text-right font-medium text-gray-700">{order.deliveryAddress}</span>
                         </div>
                      )}
+                     {order.type === 'ENTREGA' && order.deliveryFee !== undefined && order.deliveryFee !== null && (
+                        <div className="flex justify-between items-center text-blue-700">
+                           <span className="font-bold uppercase tracking-wider">Taxa de Entrega:</span>
+                           <span className="font-black tabular-nums">{Number(order.deliveryFee) > 0 ? `R$ ${Number(order.deliveryFee).toFixed(2)}` : 'GRÁTIS'}</span>
+                        </div>
+                     )}
                      {order.type === 'ENTREGA' && order.deliveryDriverId === 'OUTROS_MEIOS' && (
                         <div className="flex justify-between items-center bg-purple-50 px-2 py-1 rounded-lg border border-purple-100 text-purple-700 mt-0.5">
                            <span className="font-bold uppercase tracking-wider">Envio:</span>
@@ -624,7 +730,7 @@ const AttendantPanel: React.FC<Props> = ({ adminUser, onSelectTable, orders, set
                           <span className="truncate pr-2">
                             <span className="bg-zinc-100 px-1.5 py-0.5 rounded mr-1.5">{it.isByWeight ? it.quantity.toFixed(3) : it.quantity}x</span> {it.name}
                           </span>
-                          <span className="shrink-0 text-zinc-400">R$ {(it.price * it.quantity).toFixed(2)}</span>
+                          <span className="shrink-0 text-zinc-400 tabular-nums">R$ {(it.price * it.quantity).toFixed(2)}</span>
                         </div>
                         {it.complements && it.complements.length > 0 && (
                           <div className="mt-0.5 ml-8">
@@ -649,8 +755,8 @@ const AttendantPanel: React.FC<Props> = ({ adminUser, onSelectTable, orders, set
                 <div className="flex flex-col gap-3 pt-4 border-t border-gray-50">
                   <div className="flex justify-between items-center px-1">
                     <div className="flex flex-col">
-                      <p className="text-2xl font-brand font-bold text-primary">R$ {order.total.toFixed(2)}</p>
-                      {order.serviceFee > 0 && <span className="text-[10px] text-gray-500 font-bold">Inclui R$ {order.serviceFee.toFixed(2)} de comissão</span>}
+                      <p className="text-2xl font-brand font-bold text-primary tabular-nums">R$ {order.total.toFixed(2)}</p>
+                      {order.serviceFee > 0 && <span className="text-[10px] text-gray-500 font-bold tabular-nums">Inclui R$ {order.serviceFee.toFixed(2)} de comissão</span>}
                     </div>
                     <span className={`text-[9px] font-black px-3 py-1.5 rounded-full uppercase tracking-widest ${
                       order.status === 'PRONTO' ? 'bg-green-100 text-green-600 animate-pulse' : 
@@ -1202,17 +1308,13 @@ const AttendantPanel: React.FC<Props> = ({ adminUser, onSelectTable, orders, set
               let finalAmount = baseAmount;
 
               if (settings.applyCardFeesOnLocalPayment && attendantApplyFee) {
-                if (pendingPaymentConfirm.methodId === 'CARTAO') {
-                  feePercent = (settings.creditInstallmentFees && settings.creditInstallmentFees[String(attendantInstallments)] !== undefined)
-                    ? Number(settings.creditInstallmentFees[String(attendantInstallments)])
-                    : (attendantInstallments === 1 ? 2.99 : +(2.99 + (attendantInstallments - 1) * 0.6).toFixed(2));
-                  feeAmount = +(baseAmount * (feePercent / 100)).toFixed(2);
-                  finalAmount = +(baseAmount + feeAmount).toFixed(2);
-                } else if (pendingPaymentConfirm.methodId === 'DEBITO') {
-                  feePercent = Number(settings.debitFeePercent || 0);
-                  feeAmount = feePercent > 0 ? +(baseAmount * (feePercent / 100)).toFixed(2) : 0;
-                  finalAmount = +(baseAmount + feeAmount).toFixed(2);
-                }
+                feePercent = getCardFeeRate(
+                  settings,
+                  pendingPaymentConfirm.methodId,
+                  pendingPaymentConfirm.methodId === 'CARTAO' ? attendantInstallments : 1
+                );
+                feeAmount = feePercent > 0 ? +(baseAmount * (feePercent / 100)).toFixed(2) : 0;
+                finalAmount = +(baseAmount + feeAmount).toFixed(2);
               }
 
               const resolvedDetailsStr = JSON.stringify([{
@@ -1262,9 +1364,7 @@ const AttendantPanel: React.FC<Props> = ({ adminUser, onSelectTable, orders, set
                       <div className="grid grid-cols-4 gap-1 max-h-32 overflow-y-auto p-0.5">
                         {Array.from({ length: settings.maxCreditInstallments || 12 }, (_, idx) => idx + 1).map(i => {
                           const rate = (settings.applyCardFeesOnLocalPayment && attendantApplyFee)
-                            ? ((settings.creditInstallmentFees && settings.creditInstallmentFees[String(i)] !== undefined)
-                              ? Number(settings.creditInstallmentFees[String(i)])
-                              : (i === 1 ? 2.99 : +(2.99 + (i - 1) * 0.6).toFixed(2)))
+                            ? getCardFeeRate(settings, 'CARTAO', i)
                             : 0;
                           const instTot = baseAmount * (1 + rate / 100);
                           const isSel = attendantInstallments === i;
@@ -1658,8 +1758,9 @@ const AttendantPanel: React.FC<Props> = ({ adminUser, onSelectTable, orders, set
           )}
 
           <div style={{ borderTop: '1px solid #000', padding: '3mm 0', textAlign: 'right' }}>
-              <p style={{ fontSize: '9pt' }}>SUBTOTAL: R$ {(printOrder.subtotal || (printOrder.total - (printOrder.serviceFee || 0) + (printOrder.discountAmount || 0))).toFixed(2)}</p>
+              <p style={{ fontSize: '9pt' }}>SUBTOTAL: R$ {(printOrder.subtotal || (printOrder.total - (printOrder.serviceFee || 0) - (printOrder.deliveryFee || 0) - (printOrder.cardFee || 0) + (printOrder.discountAmount || 0))).toFixed(2)}</p>
               {printOrder.discountAmount ? <p style={{ fontSize: '9pt', color: '#000' }}>DESCONTO: -R$ {printOrder.discountAmount.toFixed(2)}</p> : null}
+              {printOrder.deliveryFee !== undefined && printOrder.deliveryFee !== null ? <p style={{ fontSize: '9pt', color: '#000' }}>TAXA ENTREGA: {Number(printOrder.deliveryFee) > 0 ? `R$ ${Number(printOrder.deliveryFee).toFixed(2)}` : 'GRÁTIS'}</p> : null}
               {printOrder.serviceFee ? <p style={{ fontSize: '9pt', color: '#000' }}>COMISSÃO: R$ {printOrder.serviceFee.toFixed(2)}</p> : null}
               {printOrder.cardFee && printOrder.cardFee > 0 ? <p style={{ fontSize: '9pt', color: '#000' }}>TAXA CARTÃO {printOrder.installments ? `(${printOrder.installments}x)` : ''}: +R$ {printOrder.cardFee.toFixed(2)}</p> : null}
               <p style={{ fontSize: '12pt', fontWeight: 'bold', marginTop: '1mm' }}>TOTAL: R$ {printOrder.total.toFixed(2)}</p>
@@ -1677,6 +1778,126 @@ const AttendantPanel: React.FC<Props> = ({ adminUser, onSelectTable, orders, set
               <p style={{ fontSize: '8pt' }}>OBRIGADO PELA PREFERÊNCIA!</p>
               <p style={{ fontSize: '6pt' }}>SISTEMA DevARO</p>
               {printOrder.isConferencia && <p style={{ fontSize: '7pt', fontWeight: 'bold', marginTop: '2mm' }}>ESTE DOCUMENTO NÃO É UM CUPOM FISCAL</p>}
+          </div>
+        </div>
+      )}
+      {showDeliveryCalcModal && (
+        <div className="fixed inset-0 z-[110] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4" onClick={() => setShowDeliveryCalcModal(false)}>
+          <div className="bg-white w-full max-w-md rounded-[2.5rem] p-6 shadow-2xl animate-scale-up space-y-4" onClick={e => e.stopPropagation()}>
+            <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+              <div className="flex items-center gap-2.5">
+                <div className="p-2.5 bg-emerald-50 text-emerald-600 rounded-2xl">
+                  <Truck size={20} />
+                </div>
+                <div>
+                  <h3 className="text-base font-black text-primary">Consultar Taxa / Entrega</h3>
+                  <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">Calcule antes ou lance o pedido</p>
+                </div>
+              </div>
+              <button onClick={() => setShowDeliveryCalcModal(false)} className="p-2 text-gray-400 hover:text-gray-600 rounded-full hover:bg-gray-100">
+                <X size={20} />
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <div className="grid grid-cols-3 gap-2">
+                <div className="relative">
+                  <input
+                    type="text"
+                    value={calcCep}
+                    onChange={e => handleCalcCepChange(e.target.value)}
+                    maxLength={9}
+                    placeholder="CEP"
+                    className="w-full px-3 py-3 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold outline-none focus:border-secondary"
+                  />
+                  {isCalcCepLoading && <Loader2 size={14} className="animate-spin text-gray-400 absolute right-2.5 top-1/2 -translate-y-1/2" />}
+                </div>
+                <input
+                  type="text"
+                  value={calcCity}
+                  onChange={e => { setCalcCity(e.target.value); setCalcFeeResult(null); }}
+                  placeholder="Cidade"
+                  className="col-span-2 px-3 py-3 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold outline-none focus:border-secondary"
+                />
+              </div>
+
+              <div className="grid grid-cols-4 gap-2">
+                <input
+                  type="text"
+                  value={calcStreet}
+                  onChange={e => { setCalcStreet(e.target.value); setCalcFeeResult(null); }}
+                  placeholder="Rua / Avenida"
+                  className="col-span-3 px-3 py-3 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold outline-none focus:border-secondary"
+                />
+                <input
+                  type="text"
+                  value={calcNumber}
+                  onChange={e => { setCalcNumber(e.target.value); setCalcFeeResult(null); }}
+                  placeholder="Nº"
+                  className="px-3 py-3 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold outline-none focus:border-secondary"
+                />
+              </div>
+
+              <input
+                type="text"
+                value={calcNeighborhood}
+                onChange={e => { setCalcNeighborhood(e.target.value); setCalcFeeResult(null); }}
+                placeholder="Bairro"
+                className="w-full px-3 py-3 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold outline-none focus:border-secondary"
+              />
+
+              {Number(settings.returnFeePercent || 0) > 0 && (
+                <label className="flex items-center gap-2 p-3 bg-amber-50 border border-amber-100 rounded-xl cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={calcHasReturn}
+                    onChange={e => { setCalcHasReturn(e.target.checked); setCalcFeeResult(null); }}
+                    className="w-4 h-4 text-secondary rounded"
+                  />
+                  <span className="text-xs font-bold text-amber-900">
+                    Entrega com Retorno (+{settings.returnFeePercent}%)
+                  </span>
+                </label>
+              )}
+
+              <button
+                type="button"
+                disabled={isCalcFeeLoading}
+                onClick={handleCalculateAttendantFee}
+                className="w-full py-3.5 bg-primary text-white font-black text-xs uppercase tracking-wider rounded-2xl hover:opacity-95 active:scale-95 transition-all flex items-center justify-center gap-2 disabled:opacity-50"
+              >
+                {isCalcFeeLoading ? <Loader2 size={16} className="animate-spin" /> : <MapPin size={16} />}
+                {isCalcFeeLoading ? 'Calculando...' : 'Calcular Taxa de Entrega'}
+              </button>
+
+              {calcFeeError && (
+                <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-xs font-bold text-red-700 text-center">
+                  {calcFeeError}
+                </div>
+              )}
+
+              {calcFeeResult && (
+                <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-2xl flex items-center justify-between">
+                  <div>
+                    <p className="text-[11px] font-bold text-emerald-800">
+                      {calcFeeResult.distanceKm !== undefined ? `Distância: ${calcFeeResult.distanceKm.toFixed(1)} km` : 'Taxa calculada'}
+                    </p>
+                    <p className="text-lg font-black text-emerald-900 tabular-nums">
+                      {calcFeeResult.fee === 0 ? 'ENTREGA GRÁTIS' : `Taxa: R$ ${calcFeeResult.fee.toFixed(2)}`}
+                    </p>
+                  </div>
+                  <Check size={22} className="text-emerald-600" />
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={handleLaunchDeliveryWithCalculatedFee}
+                className="w-full py-4 bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs uppercase tracking-wider rounded-2xl shadow-lg active:scale-95 transition-all flex items-center justify-center gap-2"
+              >
+                <Truck size={18} /> Registrar Pedido de Entrega
+              </button>
+            </div>
           </div>
         </div>
       )}

@@ -61,23 +61,11 @@ import {
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { Product, StoreSettings, Order, OrderItem, OrderType, PaymentMethod, Waitstaff, CartComplementItem, ComplementCategory } from '../types';
+import { getComboItems, formatPhoneMask, formatDateMask, getPhoneDetails, getCardFeeRate } from '../lib/formatters';
+import { calculateDistanceDeliveryFee, lookupCep } from '../lib/deliveryFee';
 import InstallPrompt from '../components/InstallPrompt';
 import { ComplementsModal } from '../components/ComplementsModal';
 import { RouletteWheel } from '../components/RouletteWheel';
-
-const getComboItems = (comboItems: any): any[] => {
-  if (!comboItems) return [];
-  if (Array.isArray(comboItems)) return comboItems;
-  if (typeof comboItems === 'string') {
-    try {
-      return JSON.parse(comboItems);
-    } catch (e) {
-      console.warn("Error parsing comboItems:", e);
-      return [];
-    }
-  }
-  return [];
-};
 
 interface Props {
   storeId?: string;
@@ -106,6 +94,7 @@ const DigitalMenu: React.FC<Props> = ({ storeId, products, categories: externalC
   const paymentStatus = searchParams.get('payment');
   const paymentOrderId = searchParams.get('orderId');
   const [currentOrderId, setCurrentOrderId] = useState<string | null>(paymentOrderId || null);
+  const [shouldPollPaymentStatus, setShouldPollPaymentStatus] = useState<boolean>(!!paymentStatus);
   const [verifiedPaymentStatus, setVerifiedPaymentStatus] = useState<string | null>(paymentStatus);
   const [mpPaymentId, setMpPaymentId] = useState<string | null>(null);
   const [pendingOrderToSave, setPendingOrderToSave] = useState<Order | null>(null);
@@ -239,6 +228,7 @@ const DigitalMenu: React.FC<Props> = ({ storeId, products, categories: externalC
         setGeneratedPix(null);
         setVerifiedPaymentStatus(null);
         setCurrentOrderId(null);
+        setShouldPollPaymentStatus(false);
         // Clear params from URL if they exist
         if (paymentStatus || paymentOrderId) {
            const url = new URL(window.location.href);
@@ -323,7 +313,7 @@ const DigitalMenu: React.FC<Props> = ({ storeId, products, categories: externalC
   }, [mpPaymentId, pendingOrderToSave, settings.onlinePaymentAccessToken, verifiedPaymentStatus]);
 
   useEffect(() => {
-    if (currentOrderId && !mpPaymentId) {
+    if (currentOrderId && !mpPaymentId && shouldPollPaymentStatus) {
       let isMounted = true;
       let localInterval: any = null;
       
@@ -334,9 +324,11 @@ const DigitalMenu: React.FC<Props> = ({ storeId, products, categories: externalC
           
           if (currentOrder.status === 'PAGO') {
             setVerifiedPaymentStatus('success');
+            setShouldPollPaymentStatus(false);
             if (localInterval) clearInterval(localInterval);
           } else if (currentOrder.status === 'CANCELADO') {
              setVerifiedPaymentStatus('failure');
+             setShouldPollPaymentStatus(false);
              if (localInterval) clearInterval(localInterval);
           } else {
              const amount = currentOrder.total;
@@ -346,6 +338,7 @@ const DigitalMenu: React.FC<Props> = ({ storeId, products, categories: externalC
                   paymentDetails: JSON.stringify([{ method: 'ONLINE', status: 'approved', amount }]) 
                });
                setVerifiedPaymentStatus('success');
+               setShouldPollPaymentStatus(false);
                if (localInterval) clearInterval(localInterval);
              } else if (paymentStatus === 'failure' && (currentOrder.status === 'AGUARDANDO_PAGAMENTO' || currentOrder.status === 'PENDENTE')) {
                await supabase.from('orders').eq('id', currentOrderId).update({ 
@@ -353,6 +346,7 @@ const DigitalMenu: React.FC<Props> = ({ storeId, products, categories: externalC
                   paymentDetails: JSON.stringify([{ method: 'ONLINE', status: 'rejected', amount }]) 
                });
                setVerifiedPaymentStatus('failure');
+               setShouldPollPaymentStatus(false);
                if (localInterval) clearInterval(localInterval);
              } else {
                setVerifiedPaymentStatus('pending');
@@ -374,7 +368,7 @@ const DigitalMenu: React.FC<Props> = ({ storeId, products, categories: externalC
          if (localInterval) clearInterval(localInterval);
       };
     }
-  }, [paymentStatus, currentOrderId]);
+  }, [paymentStatus, currentOrderId, mpPaymentId, shouldPollPaymentStatus]);
 
   const effectiveTable = initialTable || urlTable || null;
 
@@ -427,8 +421,11 @@ const DigitalMenu: React.FC<Props> = ({ storeId, products, categories: externalC
   });
   
   const [orderType, setOrderType] = useState<OrderType>(() => {
-    if (urlType === 'BALCAO' && settings.isCounterPickupActive) return 'BALCAO';
-    if (urlType === 'ENTREGA' && settings.isDeliveryActive) return 'ENTREGA';
+    const hasStaffSession = initialIsWaitstaff || (() => {
+      try { return !!localStorage.getItem('gc-conveniencia-session-v2'); } catch { return false; }
+    })();
+    if (urlType === 'BALCAO' && (hasStaffSession || settings.isCounterPickupActive)) return 'BALCAO';
+    if (urlType === 'ENTREGA' && (hasStaffSession || settings.isDeliveryActive)) return 'ENTREGA';
     if (urlType === 'COMANDA') return 'COMANDA';
     if (effectiveTable && settings.isTableOrderActive) return 'MESA';
     
@@ -442,7 +439,7 @@ const DigitalMenu: React.FC<Props> = ({ storeId, products, categories: externalC
         if (settings.isCounterPickupActive) return 'BALCAO';
     }
     
-    return isWaitstaff ? 'MESA' : 'ENTREGA';
+    return hasStaffSession ? 'MESA' : 'ENTREGA';
   });
 
   useEffect(() => {
@@ -516,69 +513,59 @@ const DigitalMenu: React.FC<Props> = ({ storeId, products, categories: externalC
   const [tempProfileBirthDate, setTempProfileBirthDate] = useState('');
   const [showCategorySheet, setShowCategorySheet] = useState(false);
 
-  // Phone & Date masks
-  const formatPhoneMask = (val: string) => {
-    const digits = val.replace(/\D/g, '').slice(0, 11);
-    if (digits.length === 0) return '';
-    if (digits.length <= 2) return `(${digits}`;
-    if (digits.length <= 6) return `(${digits.slice(0, 2)}) ${digits.slice(2)}`;
-    if (digits.length <= 10) return `(${digits.slice(0, 2)}) ${digits.slice(2, 6)}-${digits.slice(6)}`;
-    return `(${digits.slice(0, 2)}) ${digits.slice(2, 7)}-${digits.slice(7, 11)}`;
-  };
+  const lastResolvedPhoneRef = useRef<string>('');
 
-  const formatDateMask = (val: string) => {
-    const digits = val.replace(/\D/g, '').slice(0, 8);
-    if (digits.length <= 2) return digits;
-    if (digits.length <= 4) return `${digits.slice(0, 2)}/${digits.slice(2)}`;
-    return `${digits.slice(0, 2)}/${digits.slice(2, 4)}/${digits.slice(4, 8)}`;
-  };
-
-  const getPhoneDetails = (rawPhone: string) => {
-    const digits = (rawPhone || '').replace(/\D/g, '');
-    const cleanLocalDigits = (digits.startsWith('55') && digits.length >= 12) ? digits.slice(2) : digits;
-    const formattedLocal = formatPhoneMask(cleanLocalDigits);
-    const with55Formatted = cleanLocalDigits ? `+55 ${formattedLocal}` : '';
-    const with55Raw = cleanLocalDigits ? `+55${cleanLocalDigits}` : '';
-    const raw55 = cleanLocalDigits ? `55${cleanLocalDigits}` : '';
-    const candidates = Array.from(new Set([
-      with55Formatted,
-      with55Raw,
-      raw55,
-      formattedLocal,
-      cleanLocalDigits,
-      rawPhone
-    ])).filter(Boolean);
-    return {
-      digits,
-      cleanLocalDigits,
-      formattedLocal,
-      with55Formatted,
-      with55Raw,
-      raw55,
-      candidates
-    };
-  };
-
-  // Sync customer from DB when customerPhone is available
+  // Consolidated debounced customer lookup (replaces duplicate lookups)
   useEffect(() => {
-    if (customerPhone && storeId) {
-      const phoneInfo = getPhoneDetails(customerPhone);
-      supabase
-        .from('customers')
-        .select('*')
-        .eq('store_id', storeId)
-        .in('phone', phoneInfo.candidates)
-        .then((res: any) => {
-          const data = res?.data?.[0];
-          if (data) {
-            setCustomerId(data.id);
-            setCustomerPoints(data.points || 0);
-            if (!customerName && data.name) setCustomerName(data.name);
-            if (data.address && !deliveryAddress) handleSetAddressParts(data.address);
-          }
-        })
-        .catch(err => console.error('Error fetching customer profile:', err));
+    if (!customerPhone || !storeId) {
+      setCustomerId(null);
+      setCustomerPoints(0);
+      setUseCashback(false);
+      lastResolvedPhoneRef.current = '';
+      return;
     }
+
+    const phoneInfo = getPhoneDetails(customerPhone);
+    if (phoneInfo.cleanLocalDigits.length < 10) {
+      setCustomerId(null);
+      setCustomerPoints(0);
+      setUseCashback(false);
+      return;
+    }
+
+    if (lastResolvedPhoneRef.current === `${storeId}:${phoneInfo.cleanLocalDigits}`) {
+      return;
+    }
+
+    const timer = setTimeout(async () => {
+      try {
+        const { data, error } = await supabase
+          .from('customers')
+          .select('id, name, points, address, referencePoint')
+          .eq('store_id', storeId)
+          .in('phone', phoneInfo.candidates);
+
+        const customer = !error && data && data.length > 0 ? data[0] : null;
+        if (customer) {
+          lastResolvedPhoneRef.current = `${storeId}:${phoneInfo.cleanLocalDigits}`;
+          setCustomerId(customer.id);
+          setCustomerPoints(Number(customer.points || 0));
+          if (!customerName && customer.name) setCustomerName(customer.name);
+          if (customer.referencePoint && !referencePoint) setReferencePoint(customer.referencePoint);
+          if (customer.address && !deliveryAddress) {
+            handleSetAddressParts(customer.address);
+          }
+        } else {
+          setCustomerId(null);
+          setCustomerPoints(0);
+          setUseCashback(false);
+        }
+      } catch (err) {
+        console.error('Error fetching customer profile:', err);
+      }
+    }, 600);
+
+    return () => clearTimeout(timer);
   }, [customerPhone, storeId]);
 
   const handleStartIdentification = () => {
@@ -739,25 +726,57 @@ const DigitalMenu: React.FC<Props> = ({ storeId, products, categories: externalC
   };
 
   const handleRunDeliveryCalc = async () => {
-    if (!deliveryCalcAddress.trim()) {
+    const queryInput = deliveryCalcAddress.trim();
+    if (!queryInput) {
       showAlert('Informe seu CEP ou bairro para calcular.');
       return;
     }
     setIsCalculatingFee(true);
     let fee = settings.deliveryFee || 0;
-    let time = settings.estimatedDeliveryTime || '35 - 50 min';
+    const time = settings.estimatedDeliveryTime || '35 - 50 min';
 
-    if (settings.deliveryFeeType === 'FREE') {
-      fee = 0;
-    } else if (settings.deliveryFeeType === 'NEIGHBORHOOD' && settings.neighborhoodFees) {
-      const match = settings.neighborhoodFees.find(n =>
-        deliveryCalcAddress.toLowerCase().includes(n.name.toLowerCase())
-      );
-      if (match) fee = match.fee;
+    try {
+      if (settings.deliveryFeeType === 'FREE') {
+        fee = 0;
+      } else if (settings.deliveryFeeType === 'NEIGHBORHOOD' && settings.neighborhoodFees) {
+        const match = settings.neighborhoodFees.find(n =>
+          queryInput.toLowerCase().includes(n.name.toLowerCase())
+        );
+        if (match) fee = match.fee;
+      } else if (settings.isDeliveryFeeActive) {
+        const cleanDigits = queryInput.replace(/\D/g, '');
+        let destAddress = queryInput;
+        let structured: { street?: string; neighborhood?: string; city?: string } | undefined;
+
+        if (cleanDigits.length === 8) {
+          const cepData = await lookupCep(cleanDigits);
+          if (cepData) {
+            structured = {
+              street: cepData.street,
+              neighborhood: cepData.neighborhood,
+              city: cepData.city,
+            };
+            destAddress = [cepData.street, cepData.neighborhood, cepData.city].filter(Boolean).join(', ') || queryInput;
+          }
+        }
+
+        const result = await calculateDistanceDeliveryFee({
+          settings,
+          destinationAddress: destAddress,
+          structuredDestination: structured,
+        });
+        if (result.success) {
+          fee = result.fee;
+        } else if (result.error) {
+          showAlert(result.error);
+          setIsCalculatingFee(false);
+          return;
+        }
+      }
+      setDeliveryCalcResult({ fee, time });
+    } finally {
+      setIsCalculatingFee(false);
     }
-
-    setDeliveryCalcResult({ fee, time });
-    setIsCalculatingFee(false);
   };
 
   const promotionalProducts = useMemo(() => {
@@ -770,20 +789,31 @@ const DigitalMenu: React.FC<Props> = ({ storeId, products, categories: externalC
   }, [products, settings]);
 
   const [customerDbOrders, setCustomerDbOrders] = useState<Order[]>([]);
+  const lastOrdersLookupRef = useRef<string>('');
 
   useEffect(() => {
     if (!customerPhone || !storeId) {
       setCustomerDbOrders([]);
+      lastOrdersLookupRef.current = '';
+      return;
+    }
+    // Lazy-load only when user opens Pedidos tab or completed an order
+    if (externalTab !== 'pedidos' && checkoutStep !== 'success') {
       return;
     }
     const phoneInfo = getPhoneDetails(customerPhone);
+    if (phoneInfo.cleanLocalDigits.length < 8) return;
+    const lookupKey = `${storeId}:${phoneInfo.cleanLocalDigits}:${checkoutStep === 'success' ? 's' : 't'}`;
+    if (lastOrdersLookupRef.current === lookupKey) return;
+    lastOrdersLookupRef.current = lookupKey;
+
     supabase
       .from('orders')
-      .select('*')
+      .select('id, displayId, type, tableNumber, customerName, customerPhone, deliveryAddress, deliveryFee, items, status, total, serviceFee, createdAt, paymentMethod, paymentDetails, notes, discountAmount, cardFee, installments, scheduledTime')
       .eq('store_id', storeId)
       .in('customerPhone', phoneInfo.candidates)
       .order('createdAt', { ascending: false })
-      .limit(30)
+      .limit(20)
       .then(({ data }) => {
         if (data) {
           const parsed = data.map((o: any) => ({
@@ -796,7 +826,7 @@ const DigitalMenu: React.FC<Props> = ({ storeId, products, categories: externalC
         }
       })
       .catch(err => console.error("Error fetching customer past orders:", err));
-  }, [customerPhone, storeId]);
+  }, [customerPhone, storeId, externalTab, checkoutStep]);
 
   const customerPastOrders = useMemo(() => {
     if (!customerPhone) return [];
@@ -902,8 +932,33 @@ const DigitalMenu: React.FC<Props> = ({ storeId, products, categories: externalC
   const [deliveryDistanceKm, setDeliveryDistanceKm] = useState<number | null>(null);
   const [isCalculatingFee, setIsCalculatingFee] = useState(false);
   const [isFeeConfirmed, setIsFeeConfirmed] = useState(false);
+  const [hasReturn, setHasReturn] = useState(false);
   
   const [activeWaitstaff, setActiveWaitstaff] = useState<Waitstaff | null>(null);
+
+  // Consume optional delivery address/fee prefilled from AttendantPanel calculator
+  useEffect(() => {
+    if (urlType !== 'ENTREGA') return;
+    try {
+      const raw = sessionStorage.getItem('attendant_prefill_delivery');
+      if (!raw) return;
+      sessionStorage.removeItem('attendant_prefill_delivery');
+      const data = JSON.parse(raw);
+      if (data.cep) setAddrCep(data.cep);
+      if (data.street) setAddrStreet(data.street);
+      if (data.number) setAddrNumber(data.number);
+      if (data.neighborhood) setAddrNeighborhood(data.neighborhood);
+      if (data.city) setAddrCity(data.city);
+      if (typeof data.hasReturn === 'boolean') setHasReturn(data.hasReturn);
+      if (data.fee !== null && data.fee !== undefined) {
+        setDeliveryFee(Number(data.fee));
+        if (data.distanceKm !== null && data.distanceKm !== undefined) {
+          setDeliveryDistanceKm(Number(data.distanceKm));
+        }
+        setIsFeeConfirmed(true);
+      }
+    } catch {}
+  }, [urlType]);
 
   const [menuBannerUrl, setMenuBannerUrl] = useState<string>(settings.bannerUrl || '');
   useEffect(() => {
@@ -998,15 +1053,13 @@ const DigitalMenu: React.FC<Props> = ({ storeId, products, categories: externalC
     if (cleanCep.length === 8) {
       setIsCepLoading(true);
       try {
-        const res = await fetch(`https://viacep.com.br/ws/${cleanCep}/json/`);
-        const data = await res.json();
-        if (!data.erro) {
-            setAddrStreet(data.logradouro || '');
-            setAddrNeighborhood(data.bairro || '');
-            setAddrCity(data.localidade || '');
-            setIsFeeConfirmed(false);
-            setDeliveryFee(null);
-            // Auto focus number field could be done via ref, but let's keep it simple
+        const data = await lookupCep(cleanCep);
+        if (data) {
+          setAddrStreet(data.street || '');
+          setAddrNeighborhood(data.neighborhood || '');
+          setAddrCity(data.city || '');
+          setIsFeeConfirmed(false);
+          setDeliveryFee(null);
         }
       } catch (err) {
         console.error("Erro ao buscar CEP:", err);
@@ -1067,94 +1120,39 @@ const DigitalMenu: React.FC<Props> = ({ storeId, products, categories: externalC
   const calculateDeliveryFee = async (addressOverride?: string) => {
     const targetAddress = addressOverride || deliveryAddress;
     if (!settings.address) {
-      if (!addressOverride) alert("Endereço da loja não configurado. Não é possível calcular a taxa.");
+      if (!addressOverride) showAlert("Endereço da loja não configurado. Não é possível calcular a taxa.");
       return;
     }
     if (!targetAddress) {
-      if (!addressOverride) alert("Preencha seu endereço para calcular a taxa.");
+      if (!addressOverride) showAlert("Preencha seu endereço para calcular a taxa.");
       return;
     }
 
     setIsCalculatingFee(true);
     try {
-      // Geocode Store Address
-      const storeRes = await fetch(`https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(settings.address)}&countrycodes=br&limit=1`);
-      const storeData = await storeRes.json();
-      
-      // Geocode Customer Address - Add context from store address to help Nominatim
-      const storeParts = settings.address.split(',');
-      const cityContext = storeParts.length > 1 ? storeParts[storeParts.length - 1].trim() : '';
-      
-      let customerQuery = cityContext ? `${targetAddress}, ${cityContext}` : targetAddress;
-      
-      // If we have separated Address fields in state and no override is passed, use them for a much better quality query
-      if (!addressOverride && addrStreet && addrNumber) {
-          const cCity = addrCity || cityContext;
-          // Nominatim structured format is much more assertive: street, city
-          customerQuery = `${addrStreet}, ${addrNumber}, ${addrNeighborhood}, ${cCity}`;
-      }
+      const result = await calculateDistanceDeliveryFee({
+        settings,
+        destinationAddress: targetAddress,
+        structuredDestination: (!addressOverride && addrStreet && addrNumber)
+          ? { street: addrStreet, number: addrNumber, neighborhood: addrNeighborhood, city: addrCity }
+          : undefined,
+        hasReturn,
+      });
 
-      const customerRes = await fetch(`https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(customerQuery)}&countrycodes=br&limit=1`);
-      const customerData = await customerRes.json();
-
-      if (storeData.length === 0) {
-        if (!addressOverride) showAlert("Não foi possível localizar o endereço da loja.");
-        setIsCalculatingFee(false);
-        return;
-      }
-      if (customerData.length === 0) {
-        if (!addressOverride) showAlert("Não foi possível localizar o seu endereço. Tente ser mais específico em sua busca.");
-        setIsCalculatingFee(false);
+      if (!result.success) {
+        if (!addressOverride && result.error) showAlert(result.error);
+        setDeliveryFee(null);
+        setDeliveryDistanceKm(null);
+        setIsFeeConfirmed(false);
         return;
       }
 
-      const storeLat = parseFloat(storeData[0].lat);
-      const storeLon = parseFloat(storeData[0].lon);
-      const custLat = parseFloat(customerData[0].lat);
-      const custLon = parseFloat(customerData[0].lon);
-
-      // Haversine formula
-      const R = 6371; // Radius of the earth in km
-      const dLat = (custLat - storeLat) * Math.PI / 180;
-      const dLon = (custLon - storeLon) * Math.PI / 180;
-      const a = 
-        Math.sin(dLat/2) * Math.sin(dLat/2) +
-        Math.cos(storeLat * Math.PI / 180) * Math.cos(custLat * Math.PI / 180) * 
-        Math.sin(dLon/2) * Math.sin(dLon/2); 
-      const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a)); 
-      const distance = R * c; // Distance in km
-
-      setDeliveryDistanceKm(distance);
-
-      if (settings.freeDeliveryToleranceKm && distance <= settings.freeDeliveryToleranceKm) {
-        setDeliveryFee(0);
-        setIsFeeConfirmed(true);
-      } else if (settings.deliveryFeeRules && settings.deliveryFeeRules.length > 0) {
-        // Sort rules by upToKm ascending
-        const sortedRules = [...settings.deliveryFeeRules].sort((a, b) => a.upToKm - b.upToKm);
-        let appliedFee = null;
-        for (const rule of sortedRules) {
-          if (distance <= rule.upToKm) {
-            appliedFee = rule.fee;
-            break;
-          }
-        }
-        if (appliedFee !== null) {
-          setDeliveryFee(appliedFee);
-          setIsFeeConfirmed(false); // Require confirmation
-        } else {
-          showAlert("Endereço fora da área de entrega programada.");
-          setDeliveryFee(null);
-          setDeliveryDistanceKm(null);
-          setIsFeeConfirmed(false);
-        }
-      } else {
-        setDeliveryFee(0);
-        setIsFeeConfirmed(true);
-      }
+      setDeliveryDistanceKm(result.distanceKm ?? null);
+      setDeliveryFee(result.fee);
+      setIsFeeConfirmed(Boolean(result.isFreeByTolerance || !(settings.deliveryFeeRules && settings.deliveryFeeRules.length > 0) || isWaitstaff));
     } catch (error) {
       console.error("Error calculating fee:", error);
-      alert("Erro ao calcular taxa de entrega. Tente novamente.");
+      if (!addressOverride) showAlert("Erro ao calcular taxa de entrega. Tente novamente.");
     } finally {
       setIsCalculatingFee(false);
     }
@@ -1178,49 +1176,6 @@ const DigitalMenu: React.FC<Props> = ({ storeId, products, categories: externalC
         }
     }
   }, [user]);
-
-  useEffect(() => {
-    if (!customerPhone || customerPhone.length < 8 || !settings.isCashbackActive || !storeId) {
-        setCustomerId(null);
-        setCustomerPoints(0);
-        setUseCashback(false);
-        return;
-    }
-
-    const timer = setTimeout(async () => {
-        try {
-            const phoneInfo = getPhoneDetails(customerPhone);
-            const { data, error } = await supabase
-                .from('customers')
-                .select('*')
-                .eq('store_id', storeId)
-                .in('phone', phoneInfo.candidates);
-            
-            const customer = data && data.length > 0 ? data[0] : null;
-            if (customer && !error) {
-                setCustomerId(customer.id);
-                setCustomerPoints(Number(customer.points || 0));
-                if (customer.name && !customerName) {
-                    setCustomerName(customer.name);
-                }
-                if (customer.address && !deliveryAddress) {
-                    handleSetAddressParts(customer.address);
-                    if (orderType === 'ENTREGA') {
-                        calculateDeliveryFee(customer.address);
-                    }
-                }
-            } else {
-                setCustomerId(null);
-                setCustomerPoints(0);
-                setUseCashback(false);
-            }
-        } catch (e) {
-            console.error("Erro ao buscar cliente:", e);
-        }
-    }, 800);
-
-    return () => clearTimeout(timer);
-  }, [customerPhone, storeId, settings.isCashbackActive]);
 
   const categories = useMemo(() => {
     const productCategories = Array.from(
@@ -1653,19 +1608,9 @@ const DigitalMenu: React.FC<Props> = ({ storeId, products, categories: externalC
   const baseOrderTotal = cartTotalWithDiscount + serviceFee + (orderType === 'ENTREGA' && deliveryFee ? deliveryFee : 0);
 
   const cardFeeAmount = useMemo(() => {
-    if (!settings.applyCardFeesOnLocalPayment) return 0;
-    if (payment === 'CARTAO') {
-      const feePercent = (settings.creditInstallmentFees && settings.creditInstallmentFees[String(creditInstallments)] !== undefined)
-        ? Number(settings.creditInstallmentFees[String(creditInstallments)])
-        : (creditInstallments === 1 ? 2.99 : +(2.99 + (creditInstallments - 1) * 0.6).toFixed(2));
-      return +(baseOrderTotal * (feePercent / 100)).toFixed(2);
-    }
-    if (payment === 'DEBITO') {
-      const feePercent = Number(settings.debitFeePercent || 0);
-      return feePercent > 0 ? +(baseOrderTotal * (feePercent / 100)).toFixed(2) : 0;
-    }
-    return 0;
-  }, [settings.applyCardFeesOnLocalPayment, settings.creditInstallmentFees, settings.debitFeePercent, payment, creditInstallments, baseOrderTotal]);
+    const feePercent = getCardFeeRate(settings, payment, creditInstallments);
+    return feePercent > 0 ? +(baseOrderTotal * (feePercent / 100)).toFixed(2) : 0;
+  }, [settings, payment, creditInstallments, baseOrderTotal]);
 
   const finalTotal = baseOrderTotal + cardFeeAmount;
 
@@ -1758,6 +1703,7 @@ const DigitalMenu: React.FC<Props> = ({ storeId, products, categories: externalC
                 const tablePhone = tableOpenOrders[0].customerPhone;
                 if (tablePhone && tablePhone !== customerPhone.trim()) {
                     showAlert(`Esta ${orderType === 'MESA' ? 'Mesa' : 'Comanda'} já está sendo utilizada por outro cliente. Fale com um atendente.`);
+                    isSubmittingOrderRef.current = false;
                     setIsSending(false);
                     return;
                 }
@@ -1767,6 +1713,7 @@ const DigitalMenu: React.FC<Props> = ({ storeId, products, categories: externalC
                     const otherTable = phoneOpenOrders[0].tableNumber;
                     const otherType = phoneOpenOrders[0].type === 'MESA' ? 'Mesa' : 'Comanda';
                     showAlert(`Este telefone já está com a ${otherType} ${otherTable} aberta. Feche a anterior para abrir uma nova.`);
+                    isSubmittingOrderRef.current = false;
                     setIsSending(false);
                     return;
                 }
@@ -1848,7 +1795,7 @@ const DigitalMenu: React.FC<Props> = ({ storeId, products, categories: externalC
             if (amountToUse < finalTotal) {
                 paymentDetailsArray.push({ method: combinedPayment, amount: finalTotal - amountToUse });
             }
-        } else if (payment === 'A_PAGAR') {
+        } else if (payment === 'A_PAGAR' || !payment) {
             paymentDetailsArray.push({ method: 'A_PAGAR', amount: finalTotal });
         } else {
             paymentDetailsArray.push({ 
@@ -1856,9 +1803,7 @@ const DigitalMenu: React.FC<Props> = ({ storeId, products, categories: externalC
                 amount: finalTotal,
                 originalAmount: baseOrderTotal,
                 feeAmount: cardFeeAmount,
-                feePercent: payment === 'CARTAO' 
-                  ? ((settings.creditInstallmentFees && settings.creditInstallmentFees[String(creditInstallments)] !== undefined) ? Number(settings.creditInstallmentFees[String(creditInstallments)]) : (creditInstallments === 1 ? 2.99 : +(2.99 + (creditInstallments - 1) * 0.6).toFixed(2)))
-                  : (payment === 'DEBITO' ? Number(settings.debitFeePercent || 0) : 0),
+                feePercent: getCardFeeRate(settings, payment, creditInstallments),
                 installments: payment === 'CARTAO' ? creditInstallments : 1
             });
         }
@@ -1928,24 +1873,7 @@ const DigitalMenu: React.FC<Props> = ({ storeId, products, categories: externalC
             }
         }
 
-        for (const [productId, diff] of stockUpdates.entries()) {
-            if (diff !== 0) {
-                // Fetch the latest stock from the database
-                const { data: latestProduct } = await supabase
-                    .from('products')
-                    .select('stock')
-                    .eq('id', productId)
-                    .maybeSingle();
-
-                if (latestProduct && latestProduct.stock != null) {
-                    const newStock = latestProduct.stock + diff;
-                    const updates: any = { stock: newStock };
-                    if (newStock <= 0) updates.isactive = false;
-                    else updates.isactive = true;
-                    await supabase.from('products').eq('id', productId).update(updates);
-                }
-            }
-        }
+        await supabase.batchStockUpdates(stockUpdates, { toggleActive: true });
 
         const isOnlinePayment = payment === 'ONLINE' || combinedPayment === 'ONLINE';
         const newStatus = isOnlinePayment ? 'AGUARDANDO_PAGAMENTO' : 'AGUARDANDO';
@@ -1999,6 +1927,8 @@ const DigitalMenu: React.FC<Props> = ({ storeId, products, categories: externalC
               deliveryAddress: orderType === 'ENTREGA' ? deliveryAddress.trim() : undefined,
               referencePoint: orderType === 'ENTREGA' ? referencePoint.trim() : undefined,
               deliveryFee: orderType === 'ENTREGA' && deliveryFee !== null ? deliveryFee : undefined,
+              hasReturn: orderType === 'ENTREGA' && hasReturn ? 1 : undefined,
+              returnStatus: orderType === 'ENTREGA' && hasReturn ? 'PENDING' : undefined,
               waitstaffName: activeWaitstaff?.name || undefined,
               couponApplied: rouletteDiscountPercentage > 0 ? `Roleta: ${rouletteDiscountPercentage}% Desconto` : undefined,
               discountAmount: rouletteDiscountPercentage > 0 ? rouletteDiscountAmount : undefined,
@@ -3877,6 +3807,23 @@ const DigitalMenu: React.FC<Props> = ({ storeId, products, categories: externalC
                                 </div>
                                 <input type="hidden" value={deliveryAddress} />
                                 
+                                {isWaitstaff && Number(settings.returnFeePercent || 0) > 0 && (
+                                  <label className="flex items-center gap-2 p-3 bg-amber-50 border border-amber-100 rounded-2xl cursor-pointer">
+                                    <input
+                                      type="checkbox"
+                                      checked={hasReturn}
+                                      onChange={e => {
+                                        setHasReturn(e.target.checked);
+                                        setIsFeeConfirmed(false);
+                                        setDeliveryFee(null);
+                                      }}
+                                      className="w-4 h-4 text-primary rounded"
+                                    />
+                                    <span className="text-xs font-bold text-amber-900">
+                                      Entrega com Retorno (+{settings.returnFeePercent}%)
+                                    </span>
+                                  </label>
+                                )}
                                 {settings.isDeliveryFeeActive && (
                                   <div className="flex gap-2 w-full pt-1">
                                     <button 
@@ -3892,8 +3839,8 @@ const DigitalMenu: React.FC<Props> = ({ storeId, products, categories: externalC
                                 {settings.isDeliveryFeeActive && deliveryFee !== null && (
                                   <div className="mt-2 p-3 bg-blue-50 rounded-xl border border-blue-100 flex items-center justify-between">
                                     <div>
-                                      <p className="text-xs font-bold text-blue-800">Distância: {deliveryDistanceKm?.toFixed(1)} km</p>
-                                      <p className="text-sm font-black text-blue-900">Taxa: R$ {deliveryFee.toFixed(2)} | Total: R$ {(cartTotal + deliveryFee).toFixed(2)}</p>
+                                      {deliveryDistanceKm !== null && <p className="text-xs font-bold text-blue-800">Distância: {deliveryDistanceKm.toFixed(1)} km</p>}
+                                      <p className="text-sm font-black text-blue-900 tabular-nums">Taxa: R$ {deliveryFee.toFixed(2)} | Total: R$ {(cartTotal + deliveryFee).toFixed(2)}</p>
                                     </div>
                                     {!isFeeConfirmed ? (
                                       <button 
@@ -4099,11 +4046,7 @@ const DigitalMenu: React.FC<Props> = ({ storeId, products, categories: externalC
                               </div>
                               <div className="grid grid-cols-3 sm:grid-cols-4 gap-1.5 max-h-40 overflow-y-auto p-0.5">
                                  {Array.from({ length: settings.maxCreditInstallments || 12 }, (_, idx) => idx + 1).map(i => {
-                                    const feeRate = (settings.applyCardFeesOnLocalPayment)
-                                       ? ((settings.creditInstallmentFees && settings.creditInstallmentFees[String(i)] !== undefined)
-                                          ? Number(settings.creditInstallmentFees[String(i)])
-                                          : (i === 1 ? 2.99 : +(2.99 + (i - 1) * 0.6).toFixed(2)))
-                                       : 0;
+                                    const feeRate = getCardFeeRate(settings, 'CARTAO', i);
                                     const instVal = (baseOrderTotal * (1 + feeRate / 100)) / i;
                                     const isSel = creditInstallments === i;
                                     return (

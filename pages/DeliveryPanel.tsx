@@ -69,10 +69,22 @@ export default function DeliveryPanel({ storeId, user, settings, orders, storeSl
   };
 
   useEffect(() => {
+    const intervalMs = Math.max(15, Number(settings.syncIntervals?.delivery || 30)) * 1000;
     fetchActiveDeliveries();
-    const interval = setInterval(fetchActiveDeliveries, 15000);
-    return () => clearInterval(interval);
-  }, [storeId]);
+    const interval = setInterval(() => {
+      if (!document.hidden) {
+        fetchActiveDeliveries();
+      }
+    }, intervalMs);
+    const handleVisibility = () => {
+      if (!document.hidden) fetchActiveDeliveries();
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [storeId, settings.syncIntervals?.delivery]);
 
   useEffect(() => {
     if (user.role === 'GERENTE') {
@@ -193,23 +205,23 @@ export default function DeliveryPanel({ storeId, user, settings, orders, storeSl
     audio.play().catch(e => console.log("Audio blocked", e));
   };
 
+  const resolveOpenSessionId = async () => {
+    const { data: openSessions } = await supabase
+      .from('register_sessions')
+      .select('id')
+      .eq('store_id', storeId)
+      .eq('status', 'OPEN')
+      .order('opened_at', { ascending: false })
+      .limit(1);
+    return openSessions && openSessions.length > 0 ? openSessions[0].id : 'FECHADO';
+  };
+
   const updateStatus = async (orderId: string, newStatus: string) => {
     if (!orderId) return;
 
-    let updatePayload: any = { status: newStatus };
+    const updatePayload: any = { status: newStatus };
     if (newStatus === 'ENTREGUE') {
-      const { data: openSessions } = await supabase
-          .from('register_sessions')
-          .select('id')
-          .eq('store_id', storeId)
-          .eq('status', 'OPEN')
-          .order('opened_at', { ascending: false })
-          .limit(1);
-      if (openSessions && openSessions.length > 0) {
-          updatePayload.session_id = openSessions[0].id;
-      } else {
-          updatePayload.session_id = 'FECHADO';
-      }
+      updatePayload.session_id = await resolveOpenSessionId();
     }
 
     await supabase
@@ -218,28 +230,16 @@ export default function DeliveryPanel({ storeId, user, settings, orders, storeSl
       .update(updatePayload);
 
     setDbDeliveries(prev => newStatus === 'ENTREGUE' ? prev.filter(o => String(o.id) !== String(orderId)) : prev.map(o => String(o.id) === String(orderId) ? { ...o, ...updatePayload } : o));
-    fetchActiveDeliveries();
     if (newStatus === 'ENTREGUE') fetchWeeklyCount();
   };
 
   const updateReturnStatus = async (orderId: string, returnStatus: string, newStatus?: string) => {
     if (!orderId) return;
-    let updatePayload: any = { returnStatus };
+    const updatePayload: any = { returnStatus };
     if (newStatus) {
       updatePayload.status = newStatus;
       if (newStatus === 'ENTREGUE') {
-        const { data: openSessions } = await supabase
-            .from('register_sessions')
-            .select('id')
-            .eq('store_id', storeId)
-            .eq('status', 'OPEN')
-            .order('opened_at', { ascending: false })
-            .limit(1);
-        if (openSessions && openSessions.length > 0) {
-            updatePayload.session_id = openSessions[0].id;
-        } else {
-            updatePayload.session_id = 'FECHADO';
-        }
+        updatePayload.session_id = await resolveOpenSessionId();
       }
     }
     await supabase
@@ -248,7 +248,6 @@ export default function DeliveryPanel({ storeId, user, settings, orders, storeSl
       .update(updatePayload);
 
     setDbDeliveries(prev => newStatus === 'ENTREGUE' ? prev.filter(o => String(o.id) !== String(orderId)) : prev.map(o => String(o.id) === String(orderId) ? { ...o, ...updatePayload } : o));
-    fetchActiveDeliveries();
     if (newStatus === 'ENTREGUE') fetchWeeklyCount();
   };
 
@@ -302,31 +301,24 @@ export default function DeliveryPanel({ storeId, user, settings, orders, storeSl
 
     const finalizeBulk = async () => {
         setLoading(true);
-        let sessionValue = 'FECHADO';
-        
-        const { data: openSessions } = await supabase
-            .from('register_sessions')
-            .select('id')
-            .eq('store_id', storeId)
-            .eq('status', 'OPEN')
-            .order('opened_at', { ascending: false })
-            .limit(1);
-        if (openSessions && openSessions.length > 0) {
-            sessionValue = openSessions[0].id;
-        }
+        const sessionValue = await resolveOpenSessionId();
 
-        for (const order of bulkDeliveries) {
+        await Promise.all(
+          bulkDeliveries.map(order => {
             const updates: any = { status: 'ENTREGUE', session_id: sessionValue };
             if (order.hasReturn) {
-                updates.returnStatus = 'RETURNED';
+              updates.returnStatus = 'RETURNED';
             }
-            await supabase
-                .from('orders')
-                .eq('id', order.id)
-                .update(updates);
-        }
+            return supabase
+              .from('orders')
+              .eq('id', order.id)
+              .update(updates);
+          })
+        );
+        const finalizedIds = new Set(bulkDeliveries.map(o => String(o.id)));
+        setDbDeliveries(prev => prev.filter(o => !finalizedIds.has(String(o.id))));
         setShowBulkFinalizeModal(false);
-        fetchActiveDeliveries();
+        setLoading(false);
         fetchWeeklyCount();
     };
 
