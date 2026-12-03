@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { supabase } from '../lib/supabase';
 import { Customer } from '../types';
-import { Users, Plus, Edit2, Trash2, Search, Loader2, Award } from 'lucide-react';
+import { Users, Plus, Edit2, Trash2, Search, Loader2, Award, X } from 'lucide-react';
+import { formatPhoneMask, getPhoneDetails } from '../lib/formatters';
 
 export function CustomerManagement({ storeId }: { storeId?: string }) {
   const [customers, setCustomers] = useState<Customer[]>([]);
@@ -34,7 +35,7 @@ export function CustomerManagement({ storeId }: { storeId?: string }) {
     try {
       let query = supabase
         .from('customers')
-        .select('*')
+        .select('id, store_id, name, phone, cpf, address, referencePoint, points, isLoyaltyParticipant, createdAt')
         .eq('store_id', storeId);
       
       if (term.trim()) {
@@ -271,9 +272,8 @@ export function CustomerManagement({ storeId }: { storeId?: string }) {
               <h2 className="font-bold text-gray-800 text-lg">
                 {editingCustomer?.id ? 'Editar Cliente' : 'Novo Cliente'}
               </h2>
-              <button onClick={() => setIsModalOpen(false)} className="text-gray-400 hover:text-gray-600">
-                <Trash2 size={20} className="hidden" /> {/* Placeholder for alignment if needed, or just use X */}
-                <span className="text-2xl leading-none">&times;</span>
+              <button type="button" onClick={() => setIsModalOpen(false)} className="text-gray-400 hover:text-gray-600 p-1 rounded-lg hover:bg-gray-100 transition-colors">
+                <X size={20} />
               </button>
             </div>
             
@@ -296,18 +296,15 @@ export function CustomerManagement({ storeId }: { storeId?: string }) {
                   type="tel"
                   required
                   value={editingCustomer?.phone || ''}
-                  onChange={e => setEditingCustomer(prev => ({ ...prev, phone: e.target.value }))}
+                  onChange={e => setEditingCustomer(prev => ({ ...prev, phone: formatPhoneMask(e.target.value) }))}
                   onBlur={e => {
-                      let val = e.target.value.trim();
-                      if (val && !val.startsWith('+55') && !val.startsWith('55')) {
-                          val = '+55' + val;
-                      } else if (val.startsWith('55')) {
-                          val = '+' + val;
-                      }
-                      setEditingCustomer(prev => ({ ...prev, phone: val }));
+                    const { with55Formatted, cleanLocalDigits } = getPhoneDetails(e.target.value);
+                    if (cleanLocalDigits.length >= 10) {
+                      setEditingCustomer(prev => ({ ...prev, phone: with55Formatted }));
+                    }
                   }}
                   className="w-full p-2.5 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none"
-                  placeholder="(00) 00000-0000"
+                  placeholder="+55 (00) 00000-0000"
                 />
               </div>
 

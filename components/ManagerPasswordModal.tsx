@@ -36,10 +36,11 @@ export default function ManagerPasswordModal({
       // Query waitstaff for GERENTE with matching password in this store
       const { data, error } = await supabase
         .from('waitstaff')
-        .select('*')
+        .select('id')
         .eq('store_id', storeId)
         .eq('role', 'GERENTE')
-        .eq('password', password);
+        .eq('password', password)
+        .limit(1);
 
       if (error) throw error;
 

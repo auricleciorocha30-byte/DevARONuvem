@@ -15,8 +15,15 @@ const TVBoard: React.FC<Props> = ({ orders, settings, products }) => {
   const [offerIndex, setOfferIndex] = useState(0);
 
   useEffect(() => {
-    const timer = setInterval(() => setCurrentTime(new Date()), 1000);
-    return () => clearInterval(timer);
+    const updateClock = () => {
+      if (!document.hidden) setCurrentTime(new Date());
+    };
+    const timer = setInterval(updateClock, 15000);
+    document.addEventListener('visibilitychange', updateClock);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', updateClock);
+    };
   }, []);
 
   const { preparing, ready } = useMemo(() => {
@@ -57,23 +64,35 @@ const TVBoard: React.FC<Props> = ({ orders, settings, products }) => {
   const today = currentTime.getDay();
   
   // Filtra todas as ofertas ativas para o dia de hoje
-  const todayOffers = useMemo(() => 
-    products.filter(p => p.featuredDay === today && p.isActive), 
+  const todayOffers = useMemo(() =>
+    products.filter(p =>
+      p.isActive &&
+      p.showInMenu !== false &&
+      (p.featuredDay === today || (Array.isArray(p.featuredDays) && p.featuredDays.includes(today)))
+    ),
     [products, today]
   );
 
   // Efeito para rotacionar as ofertas a cada 6 segundos
   useEffect(() => {
+    if (todayOffers.length === 0) {
+      setOfferIndex(0);
+      return;
+    }
+    setOfferIndex((prev) => (prev >= todayOffers.length ? 0 : prev));
     if (todayOffers.length <= 1) return;
 
     const interval = setInterval(() => {
-      setOfferIndex((prev) => (prev + 1) % todayOffers.length);
+      if (!document.hidden) {
+        setOfferIndex((prev) => (prev + 1) % todayOffers.length);
+      }
     }, 6000);
 
     return () => clearInterval(interval);
   }, [todayOffers.length]);
 
-  const todayOffer = todayOffers[offerIndex];
+  const safeOfferIndex = todayOffers.length > 0 ? offerIndex % todayOffers.length : 0;
+  const todayOffer = todayOffers[safeOfferIndex];
 
   return (
     <div className="min-h-screen bg-primary text-white p-8 overflow-hidden flex flex-col">
@@ -149,7 +168,7 @@ const TVBoard: React.FC<Props> = ({ orders, settings, products }) => {
                     {todayOffers.length > 1 && (
                       <div className="absolute -bottom-4 left-1/2 -translate-x-1/2 flex gap-1.5">
                         {todayOffers.map((_, i) => (
-                          <div key={i} className={`h-1.5 rounded-full transition-all duration-500 ${i === offerIndex ? 'w-6 bg-yellow-400' : 'w-1.5 bg-white/20'}`} />
+                          <div key={i} className={`h-1.5 rounded-full transition-all duration-500 ${i === safeOfferIndex ? 'w-6 bg-yellow-400' : 'w-1.5 bg-white/20'}`} />
                         ))}
                       </div>
                     )}

@@ -14,8 +14,15 @@ const KitchenBoard: React.FC<Props> = ({ orders, updateStatus }) => {
   const [currentTime, setCurrentTime] = useState(new Date());
 
   useEffect(() => {
-    const timer = setInterval(() => setCurrentTime(new Date()), 1000);
-    return () => clearInterval(timer);
+    const updateClock = () => {
+      if (!document.hidden) setCurrentTime(new Date());
+    };
+    const timer = setInterval(updateClock, 15000);
+    document.addEventListener('visibilitychange', updateClock);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', updateClock);
+    };
   }, []);
 
   const activeOrders = useMemo(() => {

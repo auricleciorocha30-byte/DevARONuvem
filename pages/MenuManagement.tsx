@@ -4,61 +4,11 @@ import { Product } from '../types';
 import { Plus, Search, Edit2, Trash2, Camera, Star, Tag, X, Loader2, Weight, Power, ListTree, ScanLine, FileText, Printer, Layers, Check, Upload, Percent } from 'lucide-react';
 import { Switch } from '../components/Switch';
 import { ComplementBuilder } from '../components/ComplementBuilder';
+import { PriceInput } from '../components/PriceInput';
 import { supabase } from '../lib/supabase';
+import { compressImageFile } from '../lib/imageUtils';
+import { getComboItems } from '../lib/formatters';
 import { Html5Qrcode } from 'html5-qrcode';
-
-const PriceInput = ({ value, onChange, placeholder, className }: { value: number, onChange: (val: number) => void, placeholder?: string, className?: string }) => {
-    const [localVal, setLocalVal] = useState(
-        value === 0 ? '' : value.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-    );
-
-    const parseCurrency = (str: string) => {
-        if (!str) return 0;
-        let clean = str.replace(/[^0-9.,]/g, '');
-        if (clean.includes(',') && clean.includes('.')) {
-            // e.g. 1.234,50 -> 1234.50
-            clean = clean.replace(/\./g, '').replace(',', '.');
-        } else if (clean.includes(',')) {
-            // e.g. 20,50 -> 20.50
-            clean = clean.replace(',', '.');
-        } else if (clean.includes('.')) {
-            // e.g. 20.50 -> 20.50
-            // Keep unchanged, handles numpad dot
-        }
-        const val = parseFloat(clean);
-        return isNaN(val) ? 0 : val;
-    };
-
-    useEffect(() => {
-        const currentParsed = parseCurrency(localVal);
-        if (currentParsed !== value) {
-            setLocalVal(value === 0 && !localVal ? '' : value.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
-        }
-    }, [value]);
-
-    return (
-        <input
-            type="text"
-            inputMode="decimal"
-            value={localVal}
-            placeholder={placeholder}
-            className={className}
-            onFocus={e => e.target.select()}
-            onBlur={() => {
-                const parsed = parseCurrency(localVal);
-                if (parsed !== 0 || localVal !== '') {
-                   setLocalVal(parsed.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
-                }
-            }}
-            onChange={e => {
-                const val = e.target.value;
-                const sanitized = val.replace(/[^0-9.,]/g, '');
-                setLocalVal(sanitized);
-                onChange(parseCurrency(sanitized));
-            }}
-        />
-    );
-};
 
 interface Props {
   products: Product[];
@@ -298,11 +248,14 @@ const MenuManagement: React.FC<Props> = ({ products, saveProduct, deleteProduct,
     let errorCount = 0;
 
     try {
-      for (const item of selectedItems) {
-        try {
-          if (item.matchedProductId) {
-            const existing = products.find(p => p.id === item.matchedProductId);
-            if (existing) {
+      const BATCH_SIZE = 5;
+      for (let i = 0; i < selectedItems.length; i += BATCH_SIZE) {
+        const batch = selectedItems.slice(i, i + BATCH_SIZE);
+        const results = await Promise.allSettled(
+          batch.map(async (item) => {
+            if (item.matchedProductId) {
+              const existing = products.find(p => p.id === item.matchedProductId);
+              if (!existing) return;
               const updatedStock = stockUpdateMode === 'ADD' 
                 ? (existing.stock || 0) + item.quantity 
                 : item.quantity;
@@ -325,32 +278,36 @@ const MenuManagement: React.FC<Props> = ({ products, saveProduct, deleteProduct,
               };
 
               await saveProduct(productPayload);
-              successCount++;
-            }
-          } else {
-            const newProductPayload: Partial<Product> = {
-              name: item.name,
-              category: item.category,
-              description: 'Importado via NF-e',
-              imageUrl: '',
-              imageUrl2: '',
-              isActive: true,
-              price: item.salePrice,
-              costPrice: item.costPrice,
-              stock: item.quantity,
-              ncm: item.ncm,
-              cfop: item.cfop,
-              icms_situacao_tributaria: item.icms || '102',
-              barcode: item.barcode || undefined
-            };
+            } else {
+              const newProductPayload: Partial<Product> = {
+                name: item.name,
+                category: item.category,
+                description: 'Importado via NF-e',
+                imageUrl: '',
+                imageUrl2: '',
+                isActive: true,
+                price: item.salePrice,
+                costPrice: item.costPrice,
+                stock: item.quantity,
+                ncm: item.ncm,
+                cfop: item.cfop,
+                icms_situacao_tributaria: item.icms || '102',
+                barcode: item.barcode || undefined
+              };
 
-            await saveProduct(newProductPayload);
+              await saveProduct(newProductPayload);
+            }
+          })
+        );
+
+        results.forEach((res, idx) => {
+          if (res.status === 'fulfilled') {
             successCount++;
+          } else {
+            console.error(`Erro ao importar item ${batch[idx]?.name}:`, res.reason);
+            errorCount++;
           }
-        } catch (err) {
-          console.error(`Erro ao importar item ${item.name}:`, err);
-          errorCount++;
-        }
+        });
       }
 
       alert(`Importação concluída! ${successCount} produtos importados/atualizados com sucesso.${errorCount > 0 ? ` ${errorCount} falhas.` : ''}`);
@@ -360,6 +317,7 @@ const MenuManagement: React.FC<Props> = ({ products, saveProduct, deleteProduct,
       if (onCategoryChange) {
          onCategoryChange();
       }
+      refreshEcosystemUsage?.();
     } catch (globalErr: any) {
       alert(`Erro geral na importação: ${globalErr.message || globalErr}`);
     } finally {
@@ -461,42 +419,14 @@ const MenuManagement: React.FC<Props> = ({ products, saveProduct, deleteProduct,
     return () => observer.disconnect();
   }, [filtered, loadMoreRef.current]);
 
-  const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>, field: 'imageUrl' | 'imageUrl2' = 'imageUrl') => {
+  const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>, field: 'imageUrl' | 'imageUrl2' = 'imageUrl') => {
     const file = e.target.files?.[0];
-    if (file) {
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        const img = new Image();
-        img.onload = () => {
-          const canvas = document.createElement('canvas');
-          const MAX_WIDTH = 800;
-          const MAX_HEIGHT = 800;
-          let width = img.width;
-          let height = img.height;
-
-          if (width > height) {
-            if (width > MAX_WIDTH) {
-              height *= MAX_WIDTH / width;
-              width = MAX_WIDTH;
-            }
-          } else {
-            if (height > MAX_HEIGHT) {
-              width *= MAX_HEIGHT / height;
-              height = MAX_HEIGHT;
-            }
-          }
-
-          canvas.width = width;
-          canvas.height = height;
-          const ctx = canvas.getContext('2d');
-          ctx?.drawImage(img, 0, 0, width, height);
-          
-          const dataUrl = canvas.toDataURL('image/jpeg', 0.7);
-          setEditingProduct(prev => prev ? {...prev, [field]: dataUrl} : prev);
-        };
-        img.src = reader.result as string;
-      };
-      reader.readAsDataURL(file);
+    if (!file) return;
+    try {
+      const dataUrl = await compressImageFile(file, { maxWidth: 800, maxHeight: 800, quality: 0.7 });
+      setEditingProduct(prev => prev ? { ...prev, [field]: dataUrl } : prev);
+    } catch (err: any) {
+      alert(err?.message || 'Erro ao processar imagem.');
     }
   };
 
@@ -733,7 +663,7 @@ const MenuManagement: React.FC<Props> = ({ products, saveProduct, deleteProduct,
         {filtered.slice(0, visibleCount).map(product => (
           <div key={product.id} className={`bg-white rounded-2xl overflow-hidden shadow-sm border border-gray-100 group relative ${!product.isActive ? 'opacity-50 grayscale' : ''}`}>
             <div className="absolute top-2 right-2 flex gap-1 opacity-100 md:opacity-0 md:group-hover:opacity-100 transition-opacity z-10">
-              <button onClick={() => { setEditingProduct(product); setProductTab('INFO'); setShowProductModal(true); }} className="p-2 bg-white rounded-lg shadow text-blue-500 hover:bg-blue-50">
+              <button onClick={() => { setEditingProduct({ ...product, comboItems: getComboItems(product.comboItems) }); setProductTab('INFO'); setShowProductModal(true); }} className="p-2 bg-white rounded-lg shadow text-blue-500 hover:bg-blue-50">
                 <Edit2 size={16} />
               </button>
               <button onClick={() => handleDelete(product.id)} className="p-2 bg-white rounded-lg shadow text-red-500 hover:bg-red-50">
@@ -755,7 +685,7 @@ const MenuManagement: React.FC<Props> = ({ products, saveProduct, deleteProduct,
                 )}
                 {product.isCombo && (
                     <span className="bg-amber-500 text-white text-[8px] font-black px-2 py-1 rounded shadow-lg flex items-center gap-1 uppercase">
-                        <Layers size={10} /> Combo ({product.comboItems?.length || 0} itens)
+                        <Layers size={10} /> Combo ({getComboItems(product.comboItems).length} itens)
                     </span>
                 )}
                 {((product.minOrderQuantity || product.units || 0) > 1) && (

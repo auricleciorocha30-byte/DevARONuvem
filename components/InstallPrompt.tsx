@@ -47,6 +47,7 @@ export default function InstallPrompt({ label, appType = 'general', className }:
   const [isInIframe, setIsInIframe] = useState(false);
   const [isInstalling, setIsInstalling] = useState(false);
   const [installSuccess, setInstallSuccess] = useState(false);
+  const installCheckRef = React.useRef<{ interval?: ReturnType<typeof setInterval>; timeout?: ReturnType<typeof setTimeout> }>({});
 
   useEffect(() => {
     // 1. Detect if running as installed standalone PWA
@@ -109,6 +110,8 @@ export default function InstallPrompt({ label, appType = 'general', className }:
       window.removeEventListener('pwa-prompt-available', onPromptAvailable);
       window.removeEventListener('pwa-installed', onAppInstalled);
       window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
+      if (installCheckRef.current.interval) clearInterval(installCheckRef.current.interval);
+      if (installCheckRef.current.timeout) clearTimeout(installCheckRef.current.timeout);
     };
   }, [effectiveAppType]);
 
@@ -271,15 +274,24 @@ export default function InstallPrompt({ label, appType = 'general', className }:
       }
     } catch (e) {}
 
+    if (installCheckRef.current.interval) clearInterval(installCheckRef.current.interval);
+    if (installCheckRef.current.timeout) clearTimeout(installCheckRef.current.timeout);
+
     setIsInstalling(true);
     let resolved = false;
 
     const timeout = setTimeout(() => {
+      if (installCheckRef.current.interval) {
+        clearInterval(installCheckRef.current.interval);
+        installCheckRef.current.interval = undefined;
+      }
       if (!resolved) {
+        resolved = true;
         setIsInstalling(false);
         setShowGuideModal(true);
       }
     }, 700);
+    installCheckRef.current.timeout = timeout;
 
     const checkInterval = setInterval(async () => {
       const activePrompt = (window as any).deferredPWAInstallPrompt;
@@ -287,6 +299,8 @@ export default function InstallPrompt({ label, appType = 'general', className }:
         resolved = true;
         clearInterval(checkInterval);
         clearTimeout(timeout);
+        installCheckRef.current.interval = undefined;
+        installCheckRef.current.timeout = undefined;
         try {
           await activePrompt.prompt();
           const choice = await activePrompt.userChoice;
@@ -304,6 +318,7 @@ export default function InstallPrompt({ label, appType = 'general', className }:
         }
       }
     }, 150);
+    installCheckRef.current.interval = checkInterval;
   };
 
   // If already running as an installed standalone app, do not show the install button

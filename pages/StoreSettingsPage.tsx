@@ -3,6 +3,8 @@ import React, { useRef, useState, useEffect } from 'react';
 import { StoreSettings, Product } from '../types';
 import { Switch } from '../components/Switch';
 import { supabase } from '../lib/supabase';
+import { lookupCep } from '../lib/deliveryFee';
+import { compressImageFile } from '../lib/imageUtils';
 import { 
   Save, 
   ImageIcon, 
@@ -156,12 +158,14 @@ const StoreSettingsPage: React.FC<Props> = ({ settings, products, onSave, storeI
 
     setIsDeleting(true);
     try {
-      const { error } = await supabase
-        .from('customers')
-        .in('id', inactiveCustIds)
-        .delete();
-
-      if (error) throw error;
+      for (let i = 0; i < inactiveCustIds.length; i += 200) {
+        const chunk = inactiveCustIds.slice(i, i + 200);
+        const { error } = await supabase
+          .from('customers')
+          .in('id', chunk)
+          .delete();
+        if (error) throw error;
+      }
 
       alert(`${inactiveCustIds.length} clientes inativos foram excluídos com sucesso!`);
       setAnalyzedCount(null);
@@ -190,106 +194,46 @@ const StoreSettingsPage: React.FC<Props> = ({ settings, products, onSave, storeI
   const handleCepLookup = async (cepValue: string) => {
     const clean = cepValue.replace(/\D/g, '');
     if (clean.length === 8) {
-      try {
-        const res = await fetch(`https://viacep.com.br/ws/${clean}/json/`);
-        const data = await res.json();
-        if (!data.erro) {
-          const fullAddr = `${data.logradouro || ''}, ${data.bairro || ''} - ${data.localidade || ''}/${data.uf || ''} (CEP: ${data.cep})`;
-          setLocalSettings(prev => ({
-            ...prev,
-            cep: data.cep,
-            address: prev.address ? prev.address : fullAddr
-          }));
-        }
-      } catch (e) {
-        console.warn("Erro ao buscar CEP:", e);
+      const data = await lookupCep(clean);
+      if (data) {
+        const formattedCep = `${clean.slice(0, 5)}-${clean.slice(5)}`;
+        const fullAddr = `${data.street || ''}, ${data.neighborhood || ''} - ${data.city || ''}/${data.state || ''} (CEP: ${formattedCep})`;
+        setLocalSettings(prev => ({
+          ...prev,
+          cep: formattedCep,
+          address: prev.address ? prev.address : fullAddr
+        }));
       }
     }
   };
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      if (file.size > 1024 * 1024) { 
-        alert("A imagem é muito grande. Escolha uma imagem de até 1MB.");
-        return;
-      }
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        const img = new Image();
-        img.onload = () => {
-          const canvas = document.createElement('canvas');
-          const MAX_WIDTH = 400;
-          const MAX_HEIGHT = 400;
-          let width = img.width;
-          let height = img.height;
-
-          if (width > height) {
-            if (width > MAX_WIDTH) {
-              height *= MAX_WIDTH / width;
-              width = MAX_WIDTH;
-            }
-          } else {
-            if (height > MAX_HEIGHT) {
-              width *= MAX_HEIGHT / height;
-              height = MAX_HEIGHT;
-            }
-          }
-
-          canvas.width = width;
-          canvas.height = height;
-          const ctx = canvas.getContext('2d');
-          ctx?.drawImage(img, 0, 0, width, height);
-          
-          const base64String = canvas.toDataURL('image/jpeg', 0.7);
-          setLocalSettings(prev => ({ ...prev, logoUrl: base64String }));
-        };
-        img.src = reader.result as string;
-      };
-      reader.readAsDataURL(file);
+    if (!file) return;
+    if (file.size > 1024 * 1024) { 
+      alert("A imagem é muito grande. Escolha uma imagem de até 1MB.");
+      return;
+    }
+    try {
+      const base64String = await compressImageFile(file, { maxWidth: 400, maxHeight: 400, quality: 0.7 });
+      setLocalSettings(prev => ({ ...prev, logoUrl: base64String }));
+    } catch (err) {
+      console.error('Erro ao comprimir logo:', err);
     }
   };
 
-  const handleBannerFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleBannerFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      if (file.size > 2 * 1024 * 1024) { 
-        alert("A imagem da capa é muito grande. Escolha uma imagem de até 2MB.");
-        return;
-      }
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        const img = new Image();
-        img.onload = () => {
-          const canvas = document.createElement('canvas');
-          const MAX_WIDTH = 1200;
-          const MAX_HEIGHT = 600;
-          let width = img.width;
-          let height = img.height;
-
-          if (width > height) {
-            if (width > MAX_WIDTH) {
-              height *= MAX_WIDTH / width;
-              width = MAX_WIDTH;
-            }
-          } else {
-            if (height > MAX_HEIGHT) {
-              width *= MAX_HEIGHT / height;
-              height = MAX_HEIGHT;
-            }
-          }
-
-          canvas.width = width;
-          canvas.height = height;
-          const ctx = canvas.getContext('2d');
-          ctx?.drawImage(img, 0, 0, width, height);
-          
-          const base64String = canvas.toDataURL('image/jpeg', 0.8);
-          setLocalSettings(prev => ({ ...prev, bannerUrl: base64String }));
-        };
-        img.src = reader.result as string;
-      };
-      reader.readAsDataURL(file);
+    if (!file) return;
+    if (file.size > 2 * 1024 * 1024) { 
+      alert("A imagem da capa é muito grande. Escolha uma imagem de até 2MB.");
+      return;
+    }
+    try {
+      const base64String = await compressImageFile(file, { maxWidth: 1200, maxHeight: 600, quality: 0.8 });
+      setLocalSettings(prev => ({ ...prev, bannerUrl: base64String }));
+    } catch (err) {
+      console.error('Erro ao comprimir banner:', err);
     }
   };
 

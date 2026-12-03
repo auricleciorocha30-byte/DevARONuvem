@@ -74,7 +74,7 @@ export default function LoginPage({ onLoginSuccess }: Props) {
   useEffect(() => {
     const fetchSettings = async () => {
       if (storeSlug) {
-        const { data } = await supabase.from('store_profiles').eq('slug', storeSlug).maybeSingle();
+        const { data } = await supabase.from('store_profiles').select('id, settings').eq('slug', storeSlug).maybeSingle();
         if (data) {
           setCurrentStoreId(data.id);
           if (data.settings) {
@@ -146,7 +146,7 @@ export default function LoginPage({ onLoginSuccess }: Props) {
         // Ensure we are on Main DB to fetch profile
         (supabase as any).disconnectStore();
         
-        const { data: storeData } = await supabase.from('store_profiles').eq('slug', storeSlug).maybeSingle();
+        const { data: storeData } = await supabase.from('store_profiles').select('id, dbUrl, dbAuthToken').eq('slug', storeSlug).maybeSingle();
         
         if (storeData) {
             currentStoreId = storeData.id;

@@ -43,6 +43,7 @@ import { auth, googleProvider, signInWithPopup, onAuthStateChanged, signOut, Use
 import { ALLOWED_EMAILS } from '../constants';
 import { StoreProfile, Product, Waitstaff } from '../types';
 import { INITIAL_SETTINGS } from '../constants';
+import { compressImageFile } from '../lib/imageUtils';
 
 export default function SuperAdminPanel() {
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
@@ -366,7 +367,7 @@ export default function SuperAdminPanel() {
       // Fetch the full store profile including logoUrl and settings
       const { data: fullStoreData, error } = await supabase
         .from('store_profiles')
-        .select('*')
+        .select('id, name, slug, address, whatsapp, logoUrl, logourl, settings, dbUrl, dbAuthToken, isActive, isactive, createdAt, createdat')
         .eq('id', store.id)
         .maybeSingle();
 
@@ -434,27 +435,12 @@ export default function SuperAdminPanel() {
 
   const fetchStoreData = async (storeId: string) => {
     try {
-      const [catRes, prodRes, staffRes] = await Promise.all([
-        supabase.from('categories').eq('store_id', storeId).select('*'),
-        supabase.from('products').eq('store_id', storeId).select('*'),
-        supabase.from('waitstaff').eq('store_id', storeId).select('*')
-      ]);
-      
-      setStoreCategories(catRes.data || []);
-      
-      if (prodRes.data) {
-          const mappedProds = prodRes.data.map((p: any) => ({
-              ...p,
-              id: p.id || Math.random().toString(),
-              isActive: p.isactive ?? p.isActive ?? true,
-              imageUrl: p.imageurl ?? p.imageUrl ?? ''
-          }));
-          setStoreProducts(mappedProds);
-      } else {
-          setStoreProducts([]);
-      }
-      
-      setStoreWaitstaff(staffRes.data || []);
+      const { data } = await supabase
+        .from('waitstaff')
+        .eq('store_id', storeId)
+        .select('id, store_id, name, password, role, phone');
+
+      setStoreWaitstaff(data || []);
     } catch (err) {
       console.error("Erro ao carregar dados da unidade:", err);
     }
@@ -604,12 +590,14 @@ export default function SuperAdminPanel() {
           (supabase as any).disconnectStore();
       }
 
-      const { error } = await supabase
-        .from('customers')
-        .in('id', inactiveCustIds)
-        .delete();
-
-      if (error) throw error;
+      for (let i = 0; i < inactiveCustIds.length; i += 200) {
+        const chunk = inactiveCustIds.slice(i, i + 200);
+        const { error } = await supabase
+          .from('customers')
+          .in('id', chunk)
+          .delete();
+        if (error) throw error;
+      }
 
       alert(`${inactiveCustIds.length} clientes inativos foram excluídos com sucesso!`);
       setAnalyzedCount(null);
@@ -657,8 +645,8 @@ export default function SuperAdminPanel() {
       description: productFormData.description,
       price: Number(productFormData.price),
       category: productFormData.category,
-      imageurl: productFormData.imageUrl,
-      isactive: true
+      imageUrl: productFormData.imageUrl,
+      isActive: true
     };
 
     const { error } = await supabase.from('products').insert([productToSave]);
@@ -771,13 +759,27 @@ export default function SuperAdminPanel() {
     
     setLoading(true);
     try {
-        // Clean up related data
-        await supabase.from('products').eq('store_id', id).delete();
-        await supabase.from('categories').eq('store_id', id).delete();
-        await supabase.from('waitstaff').eq('store_id', id).delete();
-        await supabase.from('orders').eq('store_id', id).delete();
+        const targetStore = stores.find(s => s.id === id) as any;
+        if (targetStore?.dbUrl && targetStore?.dbAuthToken) {
+            (supabase as any).connectToStore(targetStore.dbUrl, targetStore.dbAuthToken);
+        } else {
+            (supabase as any).disconnectStore();
+        }
+
+        // Clean up related data in parallel
+        await Promise.all([
+            supabase.from('products').eq('store_id', id).delete(),
+            supabase.from('categories').eq('store_id', id).delete(),
+            supabase.from('waitstaff').eq('store_id', id).delete(),
+            supabase.from('orders').eq('store_id', id).delete(),
+            supabase.from('customers').eq('store_id', id).delete(),
+            supabase.from('cash_movements').eq('store_id', id).delete(),
+            supabase.from('register_sessions').eq('store_id', id).delete()
+        ]);
+
+        // Ensure we are back on Master DB to remove the store profile
+        (supabase as any).disconnectStore();
         
-        // Delete store
         const { error } = await supabase.from('store_profiles').eq('id', id).delete();
         
         if (error) {
@@ -789,53 +791,26 @@ export default function SuperAdminPanel() {
         console.error("Erro ao excluir:", err);
         alert("Erro ao processar exclusão.");
     } finally {
+        (supabase as any).disconnectStore();
         setLoading(false);
     }
   };
 
   const toggleStoreStatus = async (id: string, currentStatus: boolean) => {
-    await supabase.from('store_profiles').eq('id', id).update({ isactive: !currentStatus });
+    await supabase.from('store_profiles').eq('id', id).update({ isActive: !currentStatus });
     fetchStores();
   };
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>, target: 'store' | 'product' | 'edit-perfil') => {
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>, target: 'store' | 'product' | 'edit-perfil') => {
     const file = e.target.files?.[0];
-    if (file) {
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        const img = new Image();
-        img.onload = () => {
-          const canvas = document.createElement('canvas');
-          const MAX_WIDTH = 400;
-          const MAX_HEIGHT = 400;
-          let width = img.width;
-          let height = img.height;
-
-          if (width > height) {
-            if (width > MAX_WIDTH) {
-              height *= MAX_WIDTH / width;
-              width = MAX_WIDTH;
-            }
-          } else {
-            if (height > MAX_HEIGHT) {
-              width *= MAX_HEIGHT / height;
-              height = MAX_HEIGHT;
-            }
-          }
-
-          canvas.width = width;
-          canvas.height = height;
-          const ctx = canvas.getContext('2d');
-          ctx?.drawImage(img, 0, 0, width, height);
-          
-          const result = canvas.toDataURL('image/jpeg', 0.7);
-          if (target === 'store') setFormData(prev => ({ ...prev, logoUrl: result }));
-          else if (target === 'edit-perfil') setEditProfileData(prev => ({ ...prev, logoUrl: result }));
-          else setProductFormData(prev => ({ ...prev, imageUrl: result }));
-        };
-        img.src = reader.result as string;
-      };
-      reader.readAsDataURL(file);
+    if (!file) return;
+    try {
+      const result = await compressImageFile(file, { maxWidth: 400, maxHeight: 400, quality: 0.7 });
+      if (target === 'store') setFormData(prev => ({ ...prev, logoUrl: result }));
+      else if (target === 'edit-perfil') setEditProfileData(prev => ({ ...prev, logoUrl: result }));
+      else setProductFormData(prev => ({ ...prev, imageUrl: result }));
+    } catch (err) {
+      console.error('Erro ao processar imagem:', err);
     }
   };
 

@@ -98,9 +98,11 @@ const OrdersList: React.FC<Props> = ({ orders, updateStatus, products, addOrder,
             });
             existing.total += order.total;
             existing.serviceFee = (existing.serviceFee || 0) + (order.serviceFee || 0);
+            existing.cardFee = (existing.cardFee || 0) + (order.cardFee || 0);
             existing.originalOrderIds.push(order.id);
             if (order.notes && order.notes.trim() !== "") existing.notes.push(order.notes);
             if (order.customerCpf && !existing.customerCpf) existing.customerCpf = order.customerCpf;
+            if (order.deliveryFee && !existing.deliveryFee) existing.deliveryFee = order.deliveryFee;
         } else {
             groupsMap.set(key, {
                 id: order.id,
@@ -260,12 +262,14 @@ const OrdersList: React.FC<Props> = ({ orders, updateStatus, products, addOrder,
 
         const isError = finalResult.status === 'erro_autorizacao' || finalResult.status === 'denegado' || finalResult.status === 'rejeitado';
         if (!isError) {
-            for (const orderId of group.originalOrderIds) {
-                await updateOrder(orderId, {
-                    nfce_reference: reference,
-                    nfce_status: finalResult.status === 'autorizado' ? 'AUTHORIZED' : 'PROCESSING'
-                });
-            }
+            await Promise.all(
+                Array.from(new Set(group.originalOrderIds)).map(orderId =>
+                    updateOrder(orderId, {
+                        nfce_reference: reference,
+                        nfce_status: finalResult.status === 'autorizado' ? 'AUTHORIZED' : 'PROCESSING'
+                    })
+                )
+            );
         }
         
         let danfeUrl = finalResult.caminho_danfe;
@@ -400,11 +404,13 @@ const OrdersList: React.FC<Props> = ({ orders, updateStatus, products, addOrder,
 
         if (response.ok) {
             alert("NFC-e cancelada com sucesso!");
-            for (const orderId of group.originalOrderIds) {
-                await updateOrder(orderId, {
-                    nfce_status: 'CANCELLED'
-                });
-            }
+            await Promise.all(
+                Array.from(new Set(group.originalOrderIds)).map(orderId =>
+                    updateOrder(orderId, {
+                        nfce_status: 'CANCELLED'
+                    })
+                )
+            );
         } else {
             alert(`Erro ao cancelar NFC-e: ${result.mensagem || JSON.stringify(result)}`);
         }

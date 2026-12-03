@@ -1,57 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import React from 'react';
 import { ComplementCategory, ComplementItem } from '../types';
 import { Plus, Trash2, GripVertical, Settings, Camera } from 'lucide-react';
 import { Switch } from './Switch';
-
-const PriceInput = ({ value, onChange, placeholder, className }: { value: number, onChange: (val: number) => void, placeholder?: string, className?: string }) => {
-    const [localVal, setLocalVal] = useState(
-        value === 0 ? '' : value.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-    );
-
-    const parseCurrency = (str: string) => {
-        if (!str) return 0;
-        let clean = str.replace(/[^0-9.,]/g, '');
-        if (clean.includes(',') && clean.includes('.')) {
-            clean = clean.replace(/\./g, '').replace(',', '.');
-        } else if (clean.includes(',')) {
-            clean = clean.replace(',', '.');
-        } else if (clean.includes('.')) {
-            // Keep unchanged, handles numpad dot
-        }
-        const val = parseFloat(clean);
-        return isNaN(val) ? 0 : val;
-    };
-
-    useEffect(() => {
-        const currentParsed = parseCurrency(localVal);
-        if (currentParsed !== value) {
-            setLocalVal(value === 0 && !localVal ? '' : value.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
-        }
-    }, [value]);
-
-    return (
-        <input
-            type="text"
-            inputMode="decimal"
-            value={localVal}
-            placeholder={placeholder}
-            className={className}
-            onFocus={e => e.target.select()}
-            onBlur={() => {
-                const parsed = parseCurrency(localVal);
-                if (parsed !== 0 || localVal !== '') {
-                   setLocalVal(parsed.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
-                }
-            }}
-            onChange={e => {
-                const val = e.target.value;
-                const sanitized = val.replace(/[^0-9.,]/g, '');
-                setLocalVal(sanitized);
-                onChange(parseCurrency(sanitized));
-            }}
-        />
-    );
-};
+import { PriceInput } from './PriceInput';
+import { compressImageFile } from '../lib/imageUtils';
 
 interface Props {
   complements: ComplementCategory[];
@@ -118,42 +70,14 @@ export const ComplementBuilder: React.FC<Props> = ({ complements, onChange }) =>
     }));
   };
 
-  const handleItemImageUpload = (e: React.ChangeEvent<HTMLInputElement>, categoryId: string, itemId: string) => {
+  const handleItemImageUpload = async (e: React.ChangeEvent<HTMLInputElement>, categoryId: string, itemId: string) => {
     const file = e.target.files?.[0];
-    if (file) {
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        const img = new Image();
-        img.onload = () => {
-          const canvas = document.createElement('canvas');
-          const MAX_WIDTH = 400; // Smaller size for options
-          const MAX_HEIGHT = 400;
-          let width = img.width;
-          let height = img.height;
-
-          if (width > height) {
-            if (width > MAX_WIDTH) {
-              height *= MAX_WIDTH / width;
-              width = MAX_WIDTH;
-            }
-          } else {
-            if (height > MAX_HEIGHT) {
-              width *= MAX_HEIGHT / height;
-              height = MAX_HEIGHT;
-            }
-          }
-
-          canvas.width = width;
-          canvas.height = height;
-          const ctx = canvas.getContext('2d');
-          ctx?.drawImage(img, 0, 0, width, height);
-          
-          const dataUrl = canvas.toDataURL('image/jpeg', 0.8);
-          handleUpdateItem(categoryId, itemId, { imageUrl: dataUrl });
-        };
-        img.src = reader.result as string;
-      };
-      reader.readAsDataURL(file);
+    if (!file) return;
+    try {
+      const dataUrl = await compressImageFile(file, { maxWidth: 400, maxHeight: 400, quality: 0.8 });
+      handleUpdateItem(categoryId, itemId, { imageUrl: dataUrl });
+    } catch (err) {
+      console.error('Erro ao comprimir imagem da opção:', err);
     }
   };
 

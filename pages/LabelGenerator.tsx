@@ -226,7 +226,7 @@ export const LabelGenerator: React.FC<LabelGeneratorProps> = ({ products, orders
       try {
         let query = supabase
           .from('products')
-          .select('*')
+          .select('id, name, description, price, category, barcode, stock, isActive, isByWeight')
           .eq('store_id', storeId);
 
         // Economical Search: search filter in DB
@@ -310,7 +310,7 @@ export const LabelGenerator: React.FC<LabelGeneratorProps> = ({ products, orders
             subtitle: prod.category || '',
             price: prod.price,
             barcode: prod.barcode || undefined,
-            qrCodeUrl: prod.barcode ? undefined : undefined, // can represent product link too if needed
+            qrCodeUrl: undefined,
             quantity: qty
           });
         }

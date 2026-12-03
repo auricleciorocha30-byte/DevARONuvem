@@ -48,7 +48,7 @@ const WaitstaffManagement: React.FC<Props> = ({ currentStore, settings, onUpdate
     setLoading(true);
     const { data } = await supabase
       .from('waitstaff')
-      .select('*')
+      .select('id, store_id, name, role, phone, password')
       .eq('store_id', currentStore.id)
       .order('role')
       .order('name');
@@ -92,6 +92,7 @@ const WaitstaffManagement: React.FC<Props> = ({ currentStore, settings, onUpdate
       }
       resetForm();
       fetchStaff();
+      refreshEcosystemUsage?.();
     } catch (err: any) {
       alert(`Erro ao ${editingId ? 'editar' : 'adicionar'} colaborador: ` + err.message);
     } finally {
@@ -119,6 +120,7 @@ const WaitstaffManagement: React.FC<Props> = ({ currentStore, settings, onUpdate
     if (!window.confirm("Remover este membro da equipe?")) return;
     await supabase.from('waitstaff').eq('id', id).delete();
     fetchStaff();
+    refreshEcosystemUsage?.();
   };
 
   const handleUpdateCommission = (staffId: string, percentage: number) => {

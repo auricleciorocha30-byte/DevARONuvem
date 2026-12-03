@@ -2,6 +2,8 @@
 import React, { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Order, Product, StoreSettings } from '../types';
+import { supabase } from '../lib/supabase';
+import { getComboItems } from '../lib/formatters';
 import { 
   TrendingUp, 
   ShoppingBag, 
@@ -45,21 +47,22 @@ const AdminDashboard: React.FC<Props> = ({ orders, products, settings, storeId, 
     return urlParams.get('loja');
   }, [searchParams]);
 
+  const targetStoreId = storeId || orders[0]?.store_id;
+
   React.useEffect(() => {
+    if (!targetStoreId) return;
+    let isMounted = true;
     const fetchWaitstaff = async () => {
-      const targetStoreId = storeId || orders[0]?.store_id;
-      if (!targetStoreId) return;
-      
-      const { supabase } = await import('../lib/supabase');
       const { data } = await supabase
         .from('waitstaff')
-        .select('*')
+        .select('id, name, role')
         .eq('store_id', targetStoreId);
-      
-      if (data) setWaitstaff(data);
+
+      if (isMounted && data) setWaitstaff(data);
     };
     fetchWaitstaff();
-  }, [orders, storeId]);
+    return () => { isMounted = false; };
+  }, [targetStoreId]);
   
   const now = new Date();
   const currentMonthValue = now.getMonth() + 1;
@@ -205,11 +208,11 @@ const AdminDashboard: React.FC<Props> = ({ orders, products, settings, storeId, 
       if (p.costPrice && p.costPrice > 0) {
         return p.costPrice;
       }
-      const hasComboItems = p.comboItems || (p as any).comboitems || (p as any).combo_items;
+      const parsedComboItems = getComboItems(p.comboItems || (p as any).comboitems || (p as any).combo_items);
       const isComboProduct = p.isCombo || (p as any).iscombo || (p as any).is_combo;
-      if (isComboProduct && hasComboItems && hasComboItems.length > 0) {
+      if (isComboProduct && parsedComboItems.length > 0) {
         let comboCost = 0;
-        for (const cOf of hasComboItems) {
+        for (const cOf of parsedComboItems) {
           const subProduct = products.find(sub => sub.id === cOf.productId);
           if (subProduct) {
             comboCost += getProductCost(subProduct) * (Number(cOf.quantity) || 1);
@@ -271,9 +274,9 @@ const AdminDashboard: React.FC<Props> = ({ orders, products, settings, storeId, 
 
           // If the product is a combo, also add its sub-products quantity sold to their respective rows
           const isCombo = item.isCombo || productInfo?.isCombo || (productInfo as any)?.iscombo || (productInfo as any)?.is_combo;
-          const comboItems = item.comboItems || productInfo?.comboItems || (productInfo as any)?.comboitems || (productInfo as any)?.combo_items;
+          const comboItems = getComboItems(item.comboItems || productInfo?.comboItems || (productInfo as any)?.comboitems || (productInfo as any)?.combo_items);
 
-          if (isCombo && comboItems && comboItems.length > 0) {
+          if (isCombo && comboItems.length > 0) {
             comboItems.forEach((cItem: any) => {
               const subProductId = cItem.productId;
               const subQty = (Number(cItem.quantity) || 1) * qty;
@@ -417,6 +420,8 @@ const AdminDashboard: React.FC<Props> = ({ orders, products, settings, storeId, 
       faturamentoLiquido
     };
   }, [filteredOrders, products, totalSales]);
+
+  const chartData = useMemo(() => generateChartData(filteredOrders), [filteredOrders]);
 
   const [copiedLink, setCopiedLink] = useState<string | null>(null);
   const lojaParam = storeSlug ? `?loja=${storeSlug}` : '';
@@ -582,13 +587,13 @@ const AdminDashboard: React.FC<Props> = ({ orders, products, settings, storeId, 
                 </h2>
                 <div className="h-64 w-full">
                     <ResponsiveContainer width="100%" height="100%">
-                        <BarChart data={generateChartData(filteredOrders)}>
+                        <BarChart data={chartData}>
                             <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f3f4f6" />
                             <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{fontSize: 10, fontWeight: 'bold'}} />
                             <YAxis axisLine={false} tickLine={false} tick={{fontSize: 10, fontWeight: 'bold'}} />
                             <Tooltip cursor={{fill: '#f9fafb'}} contentStyle={{borderRadius: '1rem', border: 'none', boxShadow: '0 10px 15px -3px rgb(0 0 0 / 0.1)'}} />
                             <Bar dataKey="sales" radius={[10, 10, 10, 10]} barSize={20}>
-                                {generateChartData(filteredOrders).map((entry, index) => (
+                                {chartData.map((entry, index) => (
                                     <Cell key={`cell-${index}`} fill={index === 5 || index === 6 ? '#f68c3e' : '#001F3F'} />
                                 ))}
                             </Bar>

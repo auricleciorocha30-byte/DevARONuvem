@@ -1017,8 +1017,11 @@ class TursoBridge {
       const valCopy = { ...values };
       if (this.tableName === 'orders') valCopy.updatedAt = Date.now();
       
-      if (this.tableName === 'products' && valCopy.isactive !== undefined && valCopy.isActive === undefined) {
+      if ((this.tableName === 'products' || this.tableName === 'store_profiles') && valCopy.isactive !== undefined && valCopy.isActive === undefined) {
         valCopy.isActive = valCopy.isactive;
+      }
+      if (this.tableName === 'store_profiles' && valCopy.logourl !== undefined && valCopy.logoUrl === undefined) {
+        valCopy.logoUrl = valCopy.logourl;
       }
 
       // Filter and sanitize object keys based on allowed columns in the table definition
@@ -1431,16 +1434,19 @@ class TursoBridge {
 
     await batchBridge.executeBatch(statements);
 
-    // Fetch updated stock states in 1 single query to synchronize local state accurately
+    // Fetch updated stock states in chunked queries to avoid SQLite variable limits
     const ids = entries.map(e => e.productId);
-    const { data } = await this.from('products').select('id, stock, isActive').in('id', ids);
-    if (Array.isArray(data)) {
-      for (const row of data) {
-        if (row.stock != null) {
-          resultMap.set(String(row.id), {
-            stock: Number(row.stock),
-            isActive: Boolean(row.isActive),
-          });
+    for (let i = 0; i < ids.length; i += 200) {
+      const chunk = ids.slice(i, i + 200);
+      const { data } = await this.from('products').select('id, stock, isActive').in('id', chunk);
+      if (Array.isArray(data)) {
+        for (const row of data) {
+          if (row.stock != null) {
+            resultMap.set(String(row.id), {
+              stock: Number(row.stock),
+              isActive: Boolean(row.isActive),
+            });
+          }
         }
       }
     }

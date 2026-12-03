@@ -1307,7 +1307,7 @@ export default function POS({ storeId, user, settings, orders, products: propPro
     try {
       let query = supabase
         .from('customers')
-        .select('*')
+        .select('id, store_id, name, phone, cpf, address, referencePoint, points, isLoyaltyParticipant, createdAt')
         .eq('store_id', storeId);
 
       if (term.trim()) {
@@ -1407,7 +1407,7 @@ export default function POS({ storeId, user, settings, orders, products: propPro
     try {
       const { data, error } = await supabase
         .from('waitstaff')
-        .select('*')
+        .select('id, name, role, phone')
         .eq('store_id', storeId)
         .eq('role', 'ENTREGADOR');
       if (error) throw error;
@@ -1930,6 +1930,7 @@ export default function POS({ storeId, user, settings, orders, products: propPro
     let interval: NodeJS.Timeout;
     if (generatedPix && !isPixApproved) {
       interval = setInterval(async () => {
+        if (typeof document !== 'undefined' && document.hidden) return;
         try {
           const response = await fetch(`/api/mercado-pago/payment-status/${generatedPix.id}?accessToken=${settings.onlinePaymentAccessToken}`);
           const data = await response.json();
@@ -1990,6 +1991,7 @@ export default function POS({ storeId, user, settings, orders, products: propPro
     let interval: any;
     if (isPointProcessing && pointPaymentId) {
         interval = setInterval(async () => {
+            if (typeof document !== 'undefined' && document.hidden) return;
             try {
                 const response = await fetch(`/api/mercado-pago/point/payment-intent/${pointPaymentId}?accessToken=${settings.onlinePaymentAccessToken}`);
                 const data = await response.json();
@@ -2076,9 +2078,8 @@ export default function POS({ storeId, user, settings, orders, products: propPro
             if (error) throw error;
             
             if (loadedCommandIds.length > 1) {
-                for (let i = 1; i < loadedCommandIds.length; i++) {
-                    await supabase.from('orders').eq('id', loadedCommandIds[i]).delete();
-                }
+                const extraIds = loadedCommandIds.slice(1);
+                await supabase.from('orders').in('id', extraIds).delete();
             }
         } else {
             order.createdAt = Date.now();
@@ -2501,9 +2502,8 @@ export default function POS({ storeId, user, settings, orders, products: propPro
           finalOrderData = data ? data[0] : null;
           
           if (loadedCommandIds.length > 1) {
-              for (let i = 1; i < loadedCommandIds.length; i++) {
-                  await supabase.from('orders').eq('id', loadedCommandIds[i]).delete();
-              }
+              const extraIds = loadedCommandIds.slice(1);
+              await supabase.from('orders').in('id', extraIds).delete();
           }
       } else {
           order.createdAt = Date.now();
@@ -2701,7 +2701,7 @@ export default function POS({ storeId, user, settings, orders, products: propPro
     try {
       const { data, error } = await supabase
         .from('orders')
-        .select('*')
+        .select('id, displayId, store_id, type, tableNumber, customerName, customerPhone, customerCpf, total, status, items, notes, createdAt')
         .eq('store_id', storeId)
         .order('createdAt', { ascending: false })
         .limit(20);
@@ -2729,7 +2729,7 @@ export default function POS({ storeId, user, settings, orders, products: propPro
     try {
       let builder = supabase
         .from('orders')
-        .select('*')
+        .select('id, displayId, store_id, type, tableNumber, customerName, customerPhone, customerCpf, total, status, items, notes, createdAt')
         .eq('store_id', storeId);
 
       if (/^\d+$/.test(query)) {
@@ -2818,19 +2818,12 @@ export default function POS({ storeId, user, settings, orders, products: propPro
           const targetProductId = item.originalProductId || item.productId;
           const productObj = products.find(p => p.id === targetProductId);
           if (productObj && productObj.isCombo && productObj.comboItems) {
-            let subItems: any[] = [];
-            try {
-              subItems = typeof productObj.comboItems === 'string' ? JSON.parse(productObj.comboItems) : productObj.comboItems;
-            } catch (e) {
-              console.error("Error parsing comboItems in return:", e);
-            }
-            if (Array.isArray(subItems)) {
-              for (const comboOf of subItems) {
-                const subProductId = comboOf.productId;
-                const subCurrent = stockRestoration.get(subProductId) || 0;
-                const qtyToAdd = Number(comboOf.quantity || 1) * qty;
-                stockRestoration.set(subProductId, subCurrent + qtyToAdd);
-              }
+            const subItems = getComboItems(productObj.comboItems);
+            for (const comboOf of subItems) {
+              const subProductId = comboOf.productId;
+              const subCurrent = stockRestoration.get(subProductId) || 0;
+              const qtyToAdd = Number(comboOf.quantity || 1) * qty;
+              stockRestoration.set(subProductId, subCurrent + qtyToAdd);
             }
           } else {
             const current = stockRestoration.get(targetProductId) || 0;
@@ -2847,26 +2840,13 @@ export default function POS({ storeId, user, settings, orders, products: propPro
           }
         }
 
-        // Apply restoration in DB and update local state
-        for (const [prodId, quantity] of stockRestoration.entries()) {
-          const product = products.find(p => p.id === prodId);
-          if (product && product.stock != null) {
-            const newStock = product.stock + quantity;
-            const { error: stockError } = await supabase
-              .from('products')
-              .eq('id', prodId)
-              .update({ stock: newStock });
-            
-            if (stockError) throw stockError;
-
-            // Update local state instantly
-            setProducts(prev => prev.map(p => {
-              if (p.id === prodId && p.stock != null) {
-                return { ...p, stock: newStock };
-              }
-              return p;
-            }));
-          }
+        // Apply restoration in DB via atomic batch update and sync local state
+        const updatedStocks = await supabase.batchStockUpdates(stockRestoration, { toggleActive: false });
+        if (updatedStocks.size > 0) {
+          setProducts(prev => prev.map(p => {
+            const updated = updatedStocks.get(p.id);
+            return updated ? { ...p, stock: updated.stock } : p;
+          }));
         }
       }
 
@@ -2929,17 +2909,18 @@ export default function POS({ storeId, user, settings, orders, products: propPro
       let movements: any[] = [];
 
       if (sessionId) {
-        const { data: sessionOrders } = await supabase
-          .from('orders')
-          .select('*')
-          .eq('store_id', storeId)
-          .eq('session_id', sessionId);
-        
-        const { data: sessionMovements } = await supabase
-          .from('cash_movements')
-          .select('*')
-          .eq('store_id', storeId)
-          .eq('session_id', sessionId);
+        const [{ data: sessionOrders }, { data: sessionMovements }] = await Promise.all([
+          supabase
+            .from('orders')
+            .select('id, total, status, paymentMethod, paymentDetails, items, createdAt')
+            .eq('store_id', storeId)
+            .eq('session_id', sessionId),
+          supabase
+            .from('cash_movements')
+            .select('id, type, amount, description, waitstaffName, createdAt')
+            .eq('store_id', storeId)
+            .eq('session_id', sessionId)
+        ]);
 
         orders = sessionOrders || [];
         movements = sessionMovements || [];
@@ -2949,17 +2930,18 @@ export default function POS({ storeId, user, settings, orders, products: propPro
         today.setHours(0, 0, 0, 0);
         const startOfDay = today.getTime();
 
-        const { data: todayOrders } = await supabase
-          .from('orders')
-          .select('*')
-          .eq('store_id', storeId)
-          .gte('createdAt', startOfDay);
-        
-        const { data: todayMovements } = await supabase
-          .from('cash_movements')
-          .select('*')
-          .eq('store_id', storeId)
-          .gte('createdAt', startOfDay);
+        const [{ data: todayOrders }, { data: todayMovements }] = await Promise.all([
+          supabase
+            .from('orders')
+            .select('id, total, status, paymentMethod, paymentDetails, items, createdAt')
+            .eq('store_id', storeId)
+            .gte('createdAt', startOfDay),
+          supabase
+            .from('cash_movements')
+            .select('id, type, amount, description, waitstaffName, createdAt')
+            .eq('store_id', storeId)
+            .gte('createdAt', startOfDay)
+        ]);
 
         orders = todayOrders || [];
         movements = todayMovements || [];
@@ -5381,9 +5363,9 @@ export default function POS({ storeId, user, settings, orders, products: propPro
                                             if(window.confirm((order as any)._isGrouped ? 'Tem certeza que deseja cancelar TODOS os pedidos desta mesa/comanda?' : 'Tem certeza que deseja cancelar este pedido?')) {
                                                 try {
                                                     if ((order as any)._isGrouped) {
-                                                        for (const id of (order as any)._groupedIds) {
-                                                            await updateStatus(id, 'CANCELADO');
-                                                        }
+                                                        await Promise.all(
+                                                            ((order as any)._groupedIds || []).map((id: string) => updateStatus(id, 'CANCELADO'))
+                                                        );
                                                     } else {
                                                         await updateStatus(order.id, 'CANCELADO');
                                                     }
