@@ -36,14 +36,26 @@ import {
   Download,
   Upload,
   Clock,
-  LogIn
+  LogIn,
+  CreditCard,
+  Calendar,
+  QrCode,
+  AlertTriangle
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { auth, googleProvider, signInWithPopup, onAuthStateChanged, signOut, User } from '../lib/firebase';
-import { ALLOWED_EMAILS } from '../constants';
-import { StoreProfile, Product, Waitstaff } from '../types';
-import { INITIAL_SETTINGS } from '../constants';
+import { ALLOWED_EMAILS, INITIAL_SETTINGS } from '../constants';
+import { StoreProfile, Product, Waitstaff, StoreBillingConfig, EcosystemBillingCycle, EcosystemPaymentMethod } from '../types';
 import { compressImageFile } from '../lib/imageUtils';
+import {
+  calculateBillingCharge,
+  computeInitialNextDueAt,
+  computeNextDueAtAfterPayment,
+  dateInputToEndOfDayTimestamp,
+  getStoreBillingStatus,
+  normalizeBillingConfig,
+  timestampToDateInput
+} from '../lib/billing';
 
 export default function SuperAdminPanel() {
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
@@ -207,6 +219,7 @@ export default function SuperAdminPanel() {
     maxUsers?: number;
     dataRetentionDays?: number;
     lockedFeatures?: ('ONLINE_PAYMENT' | 'NFE')[];
+    billing: StoreBillingConfig & { nextDueDate: string };
   }>({
     name: '',
     slug: '',
@@ -226,7 +239,16 @@ export default function SuperAdminPanel() {
     maxOrdersPerMonth: undefined,
     maxProducts: undefined,
     maxUsers: undefined,
-    lockedFeatures: []
+    lockedFeatures: [],
+    billing: {
+        isAutoBillingActive: false,
+        paymentMethod: 'BOTH',
+        monthlyFee: 0,
+        billingCycle: 'MONTHLY',
+        annualDiscountPercent: 10,
+        dueDay: 10,
+        nextDueDate: timestampToDateInput(computeInitialNextDueAt(10, 'MONTHLY'))
+    }
   });
 
   // Estados para Gerenciamento de Equipe
@@ -249,14 +271,32 @@ export default function SuperAdminPanel() {
   });
   const productImgInputRef = useRef<HTMLInputElement>(null);
 
-  const [formData, setFormData] = useState({
+  const [formData, setFormData] = useState<{
+    name: string;
+    slug: string;
+    address: string;
+    whatsapp: string;
+    logoUrl: string;
+    dbUrl: string;
+    dbAuthToken: string;
+    billing: StoreBillingConfig & { nextDueDate: string };
+  }>({
     name: '',
     slug: '',
     address: '',
     whatsapp: '',
     logoUrl: '',
     dbUrl: '',
-    dbAuthToken: ''
+    dbAuthToken: '',
+    billing: {
+      isAutoBillingActive: false,
+      paymentMethod: 'BOTH',
+      monthlyFee: 0,
+      billingCycle: 'MONTHLY',
+      annualDiscountPercent: 10,
+      dueDay: 10,
+      nextDueDate: timestampToDateInput(computeInitialNextDueAt(10, 'MONTHLY'))
+    }
   });
 
   const [showGlobalSettings, setShowGlobalSettings] = useState(false);
@@ -264,23 +304,96 @@ export default function SuperAdminPanel() {
     dbUrl: localStorage.getItem('master_db_url') || '',
     dbAuthToken: localStorage.getItem('master_db_token') || ''
   });
+  const [masterMpConfig, setMasterMpConfig] = useState({
+    isActive: false,
+    accessToken: '',
+    publicKey: '',
+    webhookSecret: '',
+    hasAccessToken: false,
+    accessTokenPreview: '',
+    hasWebhookSecret: false
+  });
+  const [isSavingGlobal, setIsSavingGlobal] = useState(false);
+  const [copiedWebhook, setCopiedWebhook] = useState(false);
 
-  const handleSaveGlobalSettings = (e: React.FormEvent) => {
+  const openGlobalSettings = async () => {
+    setShowGlobalSettings(true);
+    try {
+      const token = await firebaseUser?.getIdToken();
+      if (!token) return;
+      const resp = await fetch('/api/ecosystem-billing/config', {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      if (resp.ok) {
+        const cfg = await resp.json();
+        setMasterMpConfig({
+          isActive: Boolean(cfg.isActive),
+          accessToken: '',
+          publicKey: cfg.publicKey || '',
+          webhookSecret: '',
+          hasAccessToken: Boolean(cfg.hasAccessToken),
+          accessTokenPreview: cfg.accessTokenPreview || '',
+          hasWebhookSecret: Boolean(cfg.hasWebhookSecret)
+        });
+      }
+    } catch (err) {
+      console.error('Erro ao carregar configuração Mercado Pago Master:', err);
+    }
+  };
+
+  const handleSaveGlobalSettings = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (globalSettingsData.dbUrl) {
-      localStorage.setItem('master_db_url', globalSettingsData.dbUrl);
-    } else {
-      localStorage.removeItem('master_db_url');
+    setIsSavingGlobal(true);
+    try {
+      const prevDbUrl = localStorage.getItem('master_db_url') || '';
+      const prevDbToken = localStorage.getItem('master_db_token') || '';
+      const dbChanged = prevDbUrl !== globalSettingsData.dbUrl || prevDbToken !== globalSettingsData.dbAuthToken;
+
+      if (globalSettingsData.dbUrl) {
+        localStorage.setItem('master_db_url', globalSettingsData.dbUrl);
+      } else {
+        localStorage.removeItem('master_db_url');
+      }
+      
+      if (globalSettingsData.dbAuthToken) {
+        localStorage.setItem('master_db_token', globalSettingsData.dbAuthToken);
+      } else {
+        localStorage.removeItem('master_db_token');
+      }
+
+      const token = await firebaseUser?.getIdToken();
+      if (token) {
+        const resp = await fetch('/api/ecosystem-billing/config', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`
+          },
+          body: JSON.stringify({
+            isActive: masterMpConfig.isActive,
+            accessToken: masterMpConfig.accessToken,
+            publicKey: masterMpConfig.publicKey,
+            webhookSecret: masterMpConfig.webhookSecret
+          })
+        });
+        if (!resp.ok) {
+          const errData = await resp.json().catch(() => ({}));
+          throw new Error(errData.error || 'Falha ao salvar configuração Mercado Pago.');
+        }
+      }
+
+      if (dbChanged) {
+        alert('Configurações globais salvas com sucesso! A página será recarregada.');
+        window.location.reload();
+      } else {
+        alert('Configurações globais e Mercado Pago salvas com sucesso!');
+        setShowGlobalSettings(false);
+      }
+    } catch (err: any) {
+      alert(err?.message || 'Erro ao salvar configurações globais.');
+    } finally {
+      setIsSavingGlobal(false);
     }
-    
-    if (globalSettingsData.dbAuthToken) {
-      localStorage.setItem('master_db_token', globalSettingsData.dbAuthToken);
-    } else {
-      localStorage.removeItem('master_db_token');
-    }
-    
-    alert('Configurações globais salvas com sucesso! A página será recarregada.');
-    window.location.reload();
   };
 
   useEffect(() => {
@@ -413,7 +526,15 @@ export default function SuperAdminPanel() {
         maxProducts: fullStore.settings?.maxProducts,
         maxUsers: fullStore.settings?.maxUsers,
         dataRetentionDays: fullStore.settings?.dataRetentionDays,
-        lockedFeatures: fullStore.settings?.lockedFeatures || []
+        lockedFeatures: fullStore.settings?.lockedFeatures || [],
+        billing: (() => {
+          const norm = normalizeBillingConfig(fullStore.settings?.billing);
+          const fallbackDue = norm.nextDueAt || computeInitialNextDueAt(norm.dueDay, norm.billingCycle);
+          return {
+            ...norm,
+            nextDueDate: timestampToDateInput(fallbackDue)
+          };
+        })()
       });
       setIsManagingContent(true);
       setActiveSubTab('perfil');
@@ -450,6 +571,16 @@ export default function SuperAdminPanel() {
     e.preventDefault();
     if (!editingStore) return;
     setIsSaving(true);
+
+    const parsedNextDueAt =
+      dateInputToEndOfDayTimestamp(editProfileData.billing.nextDueDate) ||
+      editProfileData.billing.nextDueAt ||
+      computeInitialNextDueAt(editProfileData.billing.dueDay, editProfileData.billing.billingCycle);
+
+    const normalizedBilling = normalizeBillingConfig({
+      ...editProfileData.billing,
+      nextDueAt: parsedNextDueAt
+    });
     
     const updatedSettings = {
         ...editingStore.settings,
@@ -462,7 +593,8 @@ export default function SuperAdminPanel() {
         maxProducts: editProfileData.maxProducts,
         maxUsers: editProfileData.maxUsers,
         dataRetentionDays: editProfileData.dataRetentionDays,
-        lockedFeatures: editProfileData.lockedFeatures
+        lockedFeatures: editProfileData.lockedFeatures,
+        billing: normalizedBilling
     };
 
     const { error } = await supabase
@@ -698,6 +830,13 @@ export default function SuperAdminPanel() {
     setIsSaving(true);
     
     const slug = formData.slug || formData.name.toLowerCase().replace(/[^a-z0-9]/g, '-');
+    const initialNextDueAt =
+      dateInputToEndOfDayTimestamp(formData.billing.nextDueDate) ||
+      computeInitialNextDueAt(formData.billing.dueDay, formData.billing.billingCycle);
+    const normalizedBilling = normalizeBillingConfig({
+      ...formData.billing,
+      nextDueAt: initialNextDueAt
+    });
     
     const newStore = {
       name: formData.name,
@@ -714,7 +853,8 @@ export default function SuperAdminPanel() {
         storeName: formData.name,
         logoUrl: formData.logoUrl || INITIAL_SETTINGS.logoUrl,
         address: formData.address,
-        whatsapp: formData.whatsapp
+        whatsapp: formData.whatsapp,
+        billing: normalizedBilling
       })
     };
 
@@ -748,7 +888,24 @@ export default function SuperAdminPanel() {
       }
 
       setShowModal(false);
-      setFormData({ name: '', slug: '', address: '', whatsapp: '', logoUrl: '', dbUrl: '', dbAuthToken: '' });
+      setFormData({
+        name: '',
+        slug: '',
+        address: '',
+        whatsapp: '',
+        logoUrl: '',
+        dbUrl: '',
+        dbAuthToken: '',
+        billing: {
+          isAutoBillingActive: false,
+          paymentMethod: 'BOTH',
+          monthlyFee: 0,
+          billingCycle: 'MONTHLY',
+          annualDiscountPercent: 10,
+          dueDay: 10,
+          nextDueDate: timestampToDateInput(computeInitialNextDueAt(10, 'MONTHLY'))
+        }
+      });
       fetchStores();
     }
     setIsSaving(false);
@@ -796,9 +953,73 @@ export default function SuperAdminPanel() {
     }
   };
 
-  const toggleStoreStatus = async (id: string, currentStatus: boolean) => {
-    await supabase.from('store_profiles').eq('id', id).update({ isActive: !currentStatus });
+  const toggleStoreStatus = async (store: StoreProfile) => {
+    const billingStatus = getStoreBillingStatus(store.settings, store.isActive);
+    if (!store.isActive && billingStatus.isAutoBillingActive && billingStatus.isOverdue) {
+      const renew = window.confirm(
+        `A assinatura da loja "${store.name}" venceu em ${billingStatus.formattedDueDate}. Deseja reativar renovando automaticamente +1 ciclo (${billingStatus.cycleLabel})?`
+      );
+      if (renew) {
+        const nextDueAt = computeNextDueAtAfterPayment(
+          billingStatus.billing.dueDay,
+          billingStatus.billing.billingCycle,
+          billingStatus.billing.nextDueAt,
+          Date.now()
+        );
+        const updatedSettings = {
+          ...store.settings,
+          billing: { ...billingStatus.billing, nextDueAt, lastPaidAt: Date.now() }
+        };
+        await supabase.from('store_profiles').eq('id', store.id).update({
+          isActive: true,
+          settings: JSON.stringify(updatedSettings)
+        });
+        fetchStores();
+        return;
+      }
+    }
+    await supabase.from('store_profiles').eq('id', store.id).update({ isActive: !store.isActive });
     fetchStores();
+  };
+
+  const toggleStoreAutoBilling = async (store: StoreProfile) => {
+    const current = normalizeBillingConfig(store.settings?.billing);
+    if (!current.isAutoBillingActive && current.monthlyFee <= 0) {
+      alert('Defina o valor da mensalidade e o dia do vencimento antes de ativar a cobrança automática.');
+      handleManageContent(store);
+      return;
+    }
+
+    const nextActive = !current.isAutoBillingActive;
+    const nextDueAt =
+      nextActive && (!current.nextDueAt || current.nextDueAt <= 0)
+        ? computeInitialNextDueAt(current.dueDay, current.billingCycle)
+        : current.nextDueAt;
+
+    const updatedBilling: StoreBillingConfig = {
+      ...current,
+      isAutoBillingActive: nextActive,
+      nextDueAt
+    };
+
+    const updatedSettings = {
+      ...store.settings,
+      billing: updatedBilling
+    };
+
+    const { error } = await supabase
+      .from('store_profiles')
+      .eq('id', store.id)
+      .update({ settings: JSON.stringify(updatedSettings) });
+
+    if (error) {
+      alert('Erro ao atualizar cobrança automática da loja.');
+      return;
+    }
+
+    setStores(prev =>
+      prev.map(s => (s.id === store.id ? { ...s, settings: updatedSettings } : s))
+    );
   };
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>, target: 'store' | 'product' | 'edit-perfil') => {
@@ -1018,6 +1239,161 @@ export default function SuperAdminPanel() {
                                     }} />
                                     <span className="text-sm font-bold text-slate-700">Emissão de Notas Fiscais</span>
                                 </label>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div className="space-y-4 pt-4 border-t border-slate-100">
+                        <div className="flex items-center justify-between gap-4">
+                            <h3 className="text-sm font-bold text-slate-500 uppercase tracking-widest flex items-center gap-2">
+                                <CreditCard size={16} className="text-emerald-600" /> Automação de Pagamento / Assinatura
+                            </h3>
+                            <label className="flex items-center gap-2 cursor-pointer select-none">
+                                <input
+                                    type="checkbox"
+                                    checked={editProfileData.billing.isAutoBillingActive}
+                                    onChange={e => setEditProfileData({
+                                        ...editProfileData,
+                                        billing: { ...editProfileData.billing, isAutoBillingActive: e.target.checked }
+                                    })}
+                                    className="w-4 h-4 accent-emerald-600"
+                                />
+                                <span className="text-xs font-black uppercase text-slate-700">Ativar na loja</span>
+                            </label>
+                        </div>
+
+                        <div className="p-6 bg-slate-50 rounded-2xl border border-slate-100 space-y-4">
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                <div className="space-y-1.5">
+                                    <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-2">Forma de Pagamento</label>
+                                    <select
+                                        value={editProfileData.billing.paymentMethod}
+                                        onChange={e => setEditProfileData({
+                                            ...editProfileData,
+                                            billing: { ...editProfileData.billing, paymentMethod: e.target.value as EcosystemPaymentMethod }
+                                        })}
+                                        className="w-full px-4 py-3 bg-white rounded-xl border border-slate-200 font-bold text-xs outline-none"
+                                    >
+                                        <option value="BOTH">PIX + Cartão / Link Mercado Pago</option>
+                                        <option value="PIX">Somente PIX (QR Code Automático)</option>
+                                        <option value="LINK_CHECKOUT">Somente Cartão / Checkout Mercado Pago</option>
+                                    </select>
+                                </div>
+                                <div className="space-y-1.5">
+                                    <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-2">Periodicidade</label>
+                                    <select
+                                        value={editProfileData.billing.billingCycle}
+                                        onChange={e => {
+                                            const cycle = e.target.value as EcosystemBillingCycle;
+                                            const recalc = computeInitialNextDueAt(editProfileData.billing.dueDay, cycle);
+                                            setEditProfileData({
+                                                ...editProfileData,
+                                                billing: {
+                                                    ...editProfileData.billing,
+                                                    billingCycle: cycle,
+                                                    nextDueDate: timestampToDateInput(recalc)
+                                                }
+                                            });
+                                        }}
+                                        className="w-full px-4 py-3 bg-white rounded-xl border border-slate-200 font-bold text-xs outline-none"
+                                    >
+                                        <option value="MONTHLY">Mensal</option>
+                                        <option value="ANNUAL">Anual (com desconto)</option>
+                                    </select>
+                                </div>
+                            </div>
+
+                            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                                <div className="space-y-1.5">
+                                    <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-2">Valor Mensalidade (R$)</label>
+                                    <input
+                                        type="number"
+                                        step="0.01"
+                                        min="0"
+                                        value={editProfileData.billing.monthlyFee || ''}
+                                        onChange={e => setEditProfileData({
+                                            ...editProfileData,
+                                            billing: { ...editProfileData.billing, monthlyFee: Number(e.target.value) || 0 }
+                                        })}
+                                        className="w-full px-4 py-3 bg-white rounded-xl border border-slate-200 font-bold text-xs outline-none"
+                                        placeholder="Ex: 99.90"
+                                    />
+                                </div>
+                                <div className="space-y-1.5">
+                                    <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-2">Desconto Anual (%)</label>
+                                    <input
+                                        type="number"
+                                        step="0.5"
+                                        min="0"
+                                        max="100"
+                                        value={editProfileData.billing.annualDiscountPercent || ''}
+                                        onChange={e => setEditProfileData({
+                                            ...editProfileData,
+                                            billing: { ...editProfileData.billing, annualDiscountPercent: Math.min(100, Math.max(0, Number(e.target.value) || 0)) }
+                                        })}
+                                        className="w-full px-4 py-3 bg-white rounded-xl border border-slate-200 font-bold text-xs outline-none"
+                                        placeholder="Ex: 15"
+                                    />
+                                </div>
+                                <div className="space-y-1.5">
+                                    <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-2">Dia do Vencimento (1-31)</label>
+                                    <input
+                                        type="number"
+                                        min="1"
+                                        max="31"
+                                        value={editProfileData.billing.dueDay || 10}
+                                        onChange={e => {
+                                            const day = Math.min(31, Math.max(1, Number(e.target.value) || 1));
+                                            const recalc = computeInitialNextDueAt(day, editProfileData.billing.billingCycle);
+                                            setEditProfileData({
+                                                ...editProfileData,
+                                                billing: {
+                                                    ...editProfileData.billing,
+                                                    dueDay: day,
+                                                    nextDueDate: timestampToDateInput(recalc)
+                                                }
+                                            });
+                                        }}
+                                        className="w-full px-4 py-3 bg-white rounded-xl border border-slate-200 font-bold text-xs outline-none"
+                                    />
+                                </div>
+                            </div>
+
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-end">
+                                <div className="space-y-1.5">
+                                    <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-2">Próximo Vencimento</label>
+                                    <input
+                                        type="date"
+                                        value={editProfileData.billing.nextDueDate}
+                                        onChange={e => setEditProfileData({
+                                            ...editProfileData,
+                                            billing: { ...editProfileData.billing, nextDueDate: e.target.value }
+                                        })}
+                                        className="w-full px-4 py-3 bg-white rounded-xl border border-slate-200 font-bold text-xs outline-none"
+                                    />
+                                </div>
+                                <div className="p-3 bg-emerald-50 border border-emerald-100 rounded-xl text-xs text-emerald-900">
+                                    {(() => {
+                                        const c = calculateBillingCharge(editProfileData.billing);
+                                        return (
+                                            <div className="space-y-0.5">
+                                                <div className="font-black">
+                                                    Cobrança {c.billingCycle === 'ANNUAL' ? 'Anual' : 'Mensal'}: R$ {c.finalAmount.toFixed(2).replace('.', ',')}
+                                                </div>
+                                                {c.billingCycle === 'ANNUAL' && c.discountAmount > 0 && (
+                                                    <div className="text-[10px] text-emerald-700">
+                                                        12x R$ {c.monthlyFee.toFixed(2).replace('.', ',')} com {c.annualDiscountPercent}% de desconto (-R$ {c.discountAmount.toFixed(2).replace('.', ',')})
+                                                    </div>
+                                                )}
+                                                {editProfileData.billing.lastPaidAt && (
+                                                    <div className="text-[10px] text-emerald-700">
+                                                        Último pagamento: {new Date(editProfileData.billing.lastPaidAt).toLocaleDateString('pt-BR')}
+                                                    </div>
+                                                )}
+                                            </div>
+                                        );
+                                    })()}
+                                </div>
                             </div>
                         </div>
                     </div>
@@ -1311,7 +1687,7 @@ export default function SuperAdminPanel() {
         </div>
         <div className="flex items-center gap-4">
             <span className="hidden md:inline text-[10px] font-bold text-white/40 uppercase tracking-widest">{firebaseUser?.email}</span>
-            <button onClick={() => setShowGlobalSettings(true)} className="flex items-center gap-2 text-white/70 hover:text-white transition-colors font-bold text-sm bg-white/5 px-4 py-2 rounded-xl">
+            <button onClick={openGlobalSettings} className="flex items-center gap-2 text-white/70 hover:text-white transition-colors font-bold text-sm bg-white/5 px-4 py-2 rounded-xl">
               <Settings size={18} /> Configurações Globais
             </button>
             <button onClick={handleLogout} className="flex items-center gap-2 text-white/70 hover:text-white transition-colors font-bold text-sm bg-white/5 px-4 py-2 rounded-xl">
@@ -1355,15 +1731,20 @@ export default function SuperAdminPanel() {
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
-            {filteredStores.map(store => (
-              <div key={store.id} className={`bg-white rounded-[3rem] p-8 border-2 transition-all flex flex-col hover:shadow-2xl relative group ${!store.isActive ? 'border-red-100 bg-red-50/20 grayscale' : 'border-white hover:border-secondary shadow-xl'}`}>
+            {filteredStores.map(store => {
+              const billingStatus = getStoreBillingStatus(store.settings, store.isActive);
+              const isCardLocked = !store.isActive || billingStatus.isBlockedByBilling;
+              return (
+              <div key={store.id} className={`bg-white rounded-[3rem] p-8 border-2 transition-all flex flex-col hover:shadow-2xl relative group ${isCardLocked ? 'border-red-200 bg-red-50/20' : 'border-white hover:border-secondary shadow-xl'}`}>
                 
-                {!store.isActive && (
-                   <div className="absolute top-6 right-8 bg-red-500 text-white text-[8px] font-black px-3 py-1.5 rounded-full uppercase z-10">SUSPENSA</div>
+                {isCardLocked && (
+                   <div className="absolute top-6 right-8 bg-red-500 text-white text-[8px] font-black px-3 py-1.5 rounded-full uppercase z-10">
+                     {billingStatus.isOverdue ? 'VENCIDA / BLOQUEADA' : 'SUSPENSA'}
+                   </div>
                 )}
 
-                <div className="flex items-center gap-5 mb-8">
-                  <img src={store.logoUrl || undefined} className={`w-20 h-20 rounded-[1.5rem] object-cover border-4 ${store.isActive ? 'border-secondary' : 'border-slate-200'} shadow-sm`} alt="Logo" />
+                <div className="flex items-center gap-5 mb-6">
+                  <img src={store.logoUrl || undefined} className={`w-20 h-20 rounded-[1.5rem] object-cover border-4 ${!isCardLocked ? 'border-secondary' : 'border-slate-200'} shadow-sm`} alt="Logo" />
                   <div className="min-w-0">
                     <h3 className="font-bold text-2xl text-slate-800 truncate">{store.name}</h3>
                     <div className="text-[10px] font-black uppercase text-slate-400 tracking-widest mb-1">/{store.slug}</div>
@@ -1374,12 +1755,55 @@ export default function SuperAdminPanel() {
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 gap-3 pt-4 border-t border-slate-100">
+                {/* Status da Cobrança Automática + Botão por Loja */}
+                <div className="mb-5 p-3.5 rounded-2xl bg-slate-50 border border-slate-100 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <CreditCard size={13} className={billingStatus.isAutoBillingActive ? 'text-emerald-600' : 'text-slate-400'} />
+                      <span className="text-[10px] font-black uppercase tracking-wider text-slate-700 truncate">
+                        {billingStatus.isAutoBillingActive
+                          ? `${billingStatus.cycleLabel} • R$ ${billingStatus.charge.finalAmount.toFixed(2).replace('.', ',')}`
+                          : 'Cobrança Auto Inativa'}
+                      </span>
+                    </div>
+                    <div className={`text-[10px] font-bold mt-0.5 ${
+                      !billingStatus.isAutoBillingActive
+                        ? 'text-slate-400'
+                        : billingStatus.isOverdue
+                          ? 'text-red-600'
+                          : billingStatus.isExpiringSoon
+                            ? 'text-amber-600'
+                            : 'text-emerald-700'
+                    }`}>
+                      {!billingStatus.isAutoBillingActive
+                        ? (billingStatus.charge.finalAmount > 0 ? `Plano config.: R$ ${billingStatus.charge.finalAmount.toFixed(2).replace('.', ',')}` : 'Clique para configurar')
+                        : billingStatus.isOverdue
+                          ? `Venceu em ${billingStatus.formattedDueDate}`
+                          : billingStatus.isExpiringSoon
+                            ? `Vence em ${billingStatus.daysRemaining}d (${billingStatus.formattedDueDate})`
+                            : `Vence ${billingStatus.formattedDueDate} (dia ${billingStatus.billing.dueDay})`}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => toggleStoreAutoBilling(store)}
+                    className={`px-3 py-2 rounded-xl text-[9px] font-black uppercase tracking-wider shrink-0 transition-all border ${
+                      billingStatus.isAutoBillingActive
+                        ? 'bg-emerald-600 text-white border-emerald-600 hover:bg-emerald-700'
+                        : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                    }`}
+                    title={billingStatus.isAutoBillingActive ? 'Desativar cobrança automática desta loja' : 'Ativar cobrança automática desta loja'}
+                  >
+                    {billingStatus.isAutoBillingActive ? 'Cobrança ON' : 'Ativar Cobrança'}
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3 pt-4 border-t border-slate-100 mt-auto">
                   <button onClick={() => handleManageContent(store)} className="flex items-center justify-center gap-2 py-4 bg-slate-100 text-slate-700 rounded-2xl font-black text-[10px] uppercase hover:bg-slate-200 transition-all">
                     <Edit2 size={14} /> Gerenciar Unidade
                   </button>
                   <button 
-                    onClick={() => toggleStoreStatus(store.id, store.isActive)}
+                    onClick={() => toggleStoreStatus(store)}
                     className={`flex items-center justify-center gap-2 py-4 rounded-2xl font-black text-[10px] uppercase transition-all ${store.isActive ? 'bg-red-50 text-red-600' : 'bg-green-600 text-white'}`}
                   >
                     {store.isActive ? <Lock size={14} /> : <Unlock size={14} />} {store.isActive ? 'Bloquear' : 'Reativar'}
@@ -1408,7 +1832,8 @@ export default function SuperAdminPanel() {
                   </div>
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>
@@ -1442,6 +1867,137 @@ export default function SuperAdminPanel() {
                     />
                     <p className="text-[10px] text-slate-400 ml-4">Use apenas letras minúsculas, números e hífens.</p>
                   </div>
+                </div>
+
+                <div className="space-y-4 pt-4 border-t border-slate-100">
+                    <div className="flex items-center justify-between gap-4">
+                        <h3 className="text-sm font-bold text-slate-500 uppercase tracking-widest flex items-center gap-2"><CreditCard size={16} className="text-emerald-600" /> Plano e Automação de Pagamento</h3>
+                        <label className="flex items-center gap-2 cursor-pointer select-none">
+                            <input
+                                type="checkbox"
+                                checked={formData.billing.isAutoBillingActive}
+                                onChange={e => setFormData({ ...formData, billing: { ...formData.billing, isAutoBillingActive: e.target.checked } })}
+                                className="w-4 h-4 accent-emerald-600"
+                            />
+                            <span className="text-xs font-black uppercase text-slate-700">Ativar</span>
+                        </label>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div className="space-y-1.5">
+                            <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-2">Forma de Pagamento</label>
+                            <select
+                                value={formData.billing.paymentMethod}
+                                onChange={e => setFormData({ ...formData, billing: { ...formData.billing, paymentMethod: e.target.value as EcosystemPaymentMethod } })}
+                                className="w-full px-4 py-3.5 bg-slate-50 rounded-2xl outline-none font-bold text-xs border border-transparent focus:border-slate-200"
+                            >
+                                <option value="BOTH">PIX + Cartão / Link Mercado Pago</option>
+                                <option value="PIX">Somente PIX</option>
+                                <option value="LINK_CHECKOUT">Somente Cartão / Link Mercado Pago</option>
+                            </select>
+                        </div>
+                        <div className="space-y-1.5">
+                            <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-2">Periodicidade do Plano</label>
+                            <select
+                                value={formData.billing.billingCycle}
+                                onChange={e => {
+                                    const cycle = e.target.value as EcosystemBillingCycle;
+                                    const recalc = computeInitialNextDueAt(formData.billing.dueDay, cycle);
+                                    setFormData({
+                                        ...formData,
+                                        billing: {
+                                            ...formData.billing,
+                                            billingCycle: cycle,
+                                            nextDueDate: timestampToDateInput(recalc)
+                                        }
+                                    });
+                                }}
+                                className="w-full px-4 py-3.5 bg-slate-50 rounded-2xl outline-none font-bold text-xs border border-transparent focus:border-slate-200"
+                            >
+                                <option value="MONTHLY">Mensal</option>
+                                <option value="ANNUAL">Anual (com desconto)</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                        <div className="space-y-1.5">
+                            <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-2">Valor Mensalidade (R$)</label>
+                            <input
+                                type="number"
+                                step="0.01"
+                                min="0"
+                                value={formData.billing.monthlyFee || ''}
+                                onChange={e => setFormData({ ...formData, billing: { ...formData.billing, monthlyFee: Number(e.target.value) || 0 } })}
+                                className="w-full px-4 py-3.5 bg-slate-50 rounded-2xl outline-none font-bold text-xs border border-transparent focus:border-slate-200"
+                                placeholder="Ex: 99.90"
+                            />
+                        </div>
+                        <div className="space-y-1.5">
+                            <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-2">Desconto Anual (%)</label>
+                            <input
+                                type="number"
+                                step="0.5"
+                                min="0"
+                                max="100"
+                                value={formData.billing.annualDiscountPercent || ''}
+                                onChange={e => setFormData({ ...formData, billing: { ...formData.billing, annualDiscountPercent: Math.min(100, Math.max(0, Number(e.target.value) || 0)) } })}
+                                className="w-full px-4 py-3.5 bg-slate-50 rounded-2xl outline-none font-bold text-xs border border-transparent focus:border-slate-200"
+                                placeholder="Ex: 15"
+                            />
+                        </div>
+                        <div className="space-y-1.5">
+                            <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-2">Dia Vencimento (1-31)</label>
+                            <input
+                                type="number"
+                                min="1"
+                                max="31"
+                                value={formData.billing.dueDay || 10}
+                                onChange={e => {
+                                    const day = Math.min(31, Math.max(1, Number(e.target.value) || 1));
+                                    const recalc = computeInitialNextDueAt(day, formData.billing.billingCycle);
+                                    setFormData({
+                                        ...formData,
+                                        billing: {
+                                            ...formData.billing,
+                                            dueDay: day,
+                                            nextDueDate: timestampToDateInput(recalc)
+                                        }
+                                    });
+                                }}
+                                className="w-full px-4 py-3.5 bg-slate-50 rounded-2xl outline-none font-bold text-xs border border-transparent focus:border-slate-200"
+                            />
+                        </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-center">
+                        <div className="space-y-1.5">
+                            <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-2">1º Vencimento</label>
+                            <input
+                                type="date"
+                                value={formData.billing.nextDueDate}
+                                onChange={e => setFormData({ ...formData, billing: { ...formData.billing, nextDueDate: e.target.value } })}
+                                className="w-full px-4 py-3.5 bg-slate-50 rounded-2xl outline-none font-bold text-xs border border-transparent focus:border-slate-200"
+                            />
+                        </div>
+                        <div className="p-3.5 bg-emerald-50 border border-emerald-100 rounded-2xl text-xs text-emerald-900">
+                            {(() => {
+                                const c = calculateBillingCharge(formData.billing);
+                                return (
+                                    <div>
+                                        <span className="font-black block">
+                                            Total {c.billingCycle === 'ANNUAL' ? 'Anual' : 'Mensal'}: R$ {c.finalAmount.toFixed(2).replace('.', ',')}
+                                        </span>
+                                        {c.billingCycle === 'ANNUAL' && c.discountAmount > 0 && (
+                                            <span className="text-[10px] text-emerald-700">
+                                                Desconto de {c.annualDiscountPercent}% aplicado (-R$ {c.discountAmount.toFixed(2).replace('.', ',')})
+                                            </span>
+                                        )}
+                                    </div>
+                                );
+                            })()}
+                        </div>
+                    </div>
                 </div>
 
                 <div className="space-y-4 pt-4 border-t border-slate-100">
@@ -1484,11 +2040,82 @@ export default function SuperAdminPanel() {
             
             <div className="overflow-y-auto custom-scrollbar">
               <form onSubmit={handleSaveGlobalSettings} className="p-8 space-y-6">
-                <div className="bg-blue-50 text-blue-800 p-4 rounded-xl text-sm font-medium border border-blue-100 mb-6">
-                  <p>Estas configurações definem o banco de dados principal do Master Control. Deixe em branco para usar o banco de dados padrão do sistema.</p>
+                <div className="space-y-4 p-5 bg-blue-50/50 rounded-3xl border border-blue-100">
+                  <div className="flex items-center justify-between gap-4">
+                    <div className="flex items-center gap-3">
+                      <div className="p-2.5 bg-blue-600 text-white rounded-xl">
+                        <CreditCard size={20} />
+                      </div>
+                      <div>
+                        <h3 className="text-sm font-bold text-blue-950">Mercado Pago — Cobrança das Lojas</h3>
+                        <p className="text-[11px] text-blue-800">Use suas credenciais do Mercado Pago para receber mensalidades e anuidades automaticamente.</p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setMasterMpConfig(prev => ({ ...prev, isActive: !prev.isActive }))}
+                      className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${masterMpConfig.isActive ? 'bg-blue-600' : 'bg-gray-300'}`}
+                    >
+                      <span className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${masterMpConfig.isActive ? 'translate-x-6' : 'translate-x-1'}`} />
+                    </button>
+                  </div>
+
+                  <div className="space-y-2">
+                    <label className="text-[10px] font-black text-blue-900 uppercase tracking-widest ml-2">Access Token (Chave Privada)</label>
+                    <input
+                      type="password"
+                      value={masterMpConfig.accessToken}
+                      onChange={e => setMasterMpConfig(prev => ({ ...prev, accessToken: e.target.value }))}
+                      className="w-full px-5 py-3.5 bg-white rounded-2xl outline-none font-mono text-xs border border-blue-100 focus:border-blue-400"
+                      placeholder={masterMpConfig.hasAccessToken ? `Salvo (${masterMpConfig.accessTokenPreview}) — cole novo para alterar` : 'APP_USR-...'}
+                    />
+                  </div>
+
+                  <div className="space-y-2">
+                    <label className="text-[10px] font-black text-blue-900 uppercase tracking-widest ml-2">Public Key (Chave Pública)</label>
+                    <input
+                      type="text"
+                      value={masterMpConfig.publicKey}
+                      onChange={e => setMasterMpConfig(prev => ({ ...prev, publicKey: e.target.value }))}
+                      className="w-full px-5 py-3.5 bg-white rounded-2xl outline-none font-mono text-xs border border-blue-100 focus:border-blue-400"
+                      placeholder="APP_USR-..."
+                    />
+                  </div>
+
+                  <div className="space-y-2">
+                    <label className="text-[10px] font-black text-blue-900 uppercase tracking-widest ml-2">Assinatura Secreta do Webhook (Secret)</label>
+                    <input
+                      type="password"
+                      value={masterMpConfig.webhookSecret}
+                      onChange={e => setMasterMpConfig(prev => ({ ...prev, webhookSecret: e.target.value }))}
+                      className="w-full px-5 py-3.5 bg-white rounded-2xl outline-none font-mono text-xs border border-blue-100 focus:border-blue-400"
+                      placeholder={masterMpConfig.hasWebhookSecret ? 'Assinatura salva — cole nova para alterar' : 'Gerada no painel de Webhooks do Mercado Pago'}
+                    />
+                  </div>
+
+                  <div className="p-3.5 bg-white rounded-2xl border border-blue-200 space-y-1.5">
+                    <div className="text-[10px] font-black uppercase text-blue-900">URL de Webhook (Ecossistema)</div>
+                    <div className="flex items-center gap-2">
+                      <code className="text-[10px] font-mono break-all flex-1 text-blue-800">
+                        {window.location.origin}/api/webhooks/ecosystem-mercadopago
+                      </code>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard.writeText(`${window.location.origin}/api/webhooks/ecosystem-mercadopago`);
+                          setCopiedWebhook(true);
+                          setTimeout(() => setCopiedWebhook(false), 2000);
+                        }}
+                        className="p-2 bg-blue-50 hover:bg-blue-100 text-blue-700 rounded-xl"
+                      >
+                        {copiedWebhook ? <Check size={14} /> : <Copy size={14} />}
+                      </button>
+                    </div>
+                  </div>
                 </div>
 
-                <div className="space-y-4">
+                <div className="space-y-4 pt-4 border-t border-slate-100">
+                    <div className="text-xs font-bold text-slate-600">Banco de Dados Principal (Master) — Opcional</div>
                     <div className="space-y-2">
                         <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-4">Database URL (Turso)</label>
                         <input type="text" value={globalSettingsData.dbUrl} onChange={e => setGlobalSettingsData({...globalSettingsData, dbUrl: e.target.value})} className="w-full px-6 py-4 bg-slate-50 rounded-2xl outline-none font-mono text-xs border border-transparent focus:border-slate-200" placeholder="libsql://..." />
@@ -1499,10 +2126,10 @@ export default function SuperAdminPanel() {
                     </div>
                 </div>
                 
-                <div className="pt-8 flex gap-4">
+                <div className="pt-4 flex gap-4">
                   <button type="button" onClick={() => setShowGlobalSettings(false)} className="flex-1 py-4 text-slate-400 font-bold hover:bg-slate-50 rounded-2xl transition-colors">Cancelar</button>
-                  <button type="submit" className="flex-[2] py-4 bg-[#001F3F] text-white rounded-2xl font-bold shadow-xl hover:brightness-110 transition-all">
-                    Salvar Configurações
+                  <button disabled={isSavingGlobal} type="submit" className="flex-[2] py-4 bg-[#001F3F] text-white rounded-2xl font-bold shadow-xl hover:brightness-110 transition-all">
+                    {isSavingGlobal ? <Loader2 className="animate-spin mx-auto" size={24} /> : 'Salvar Configurações'}
                   </button>
                 </div>
               </form>

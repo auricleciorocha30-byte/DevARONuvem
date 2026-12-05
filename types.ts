@@ -13,6 +13,8 @@ export interface StoreProfile {
   whatsapp: string;
   isActive: boolean;
   createdAt: number;
+  dbUrl?: string;
+  dbAuthToken?: string;
   settings: StoreSettings;
 }
 
@@ -301,6 +303,24 @@ export interface StoreSettings {
   maxUsers?: number;
   dataRetentionDays?: number;
   lockedFeatures?: ('ONLINE_PAYMENT' | 'NFE')[];
+
+  // Automação de Cobrança do Ecossistema
+  billing?: StoreBillingConfig;
+}
+
+export type EcosystemBillingCycle = 'MONTHLY' | 'ANNUAL';
+export type EcosystemPaymentMethod = 'PIX' | 'LINK_CHECKOUT' | 'BOTH';
+
+export interface StoreBillingConfig {
+  isAutoBillingActive: boolean;
+  paymentMethod: EcosystemPaymentMethod;
+  monthlyFee: number;
+  billingCycle: EcosystemBillingCycle;
+  annualDiscountPercent: number;
+  dueDay: number;
+  nextDueAt?: number;
+  lastPaidAt?: number;
+  lastPaymentId?: string;
 }
 
 export interface RoulettePrize {

@@ -68,6 +68,12 @@ interface POSProps {
     usersCount: number;
   };
   refreshEcosystemUsage?: () => void;
+  billingReminder?: {
+    daysRemaining: number | null;
+    formattedDueDate: string;
+    amount: number;
+  } | null;
+  onOpenBillingModal?: () => void;
 }
 
 interface Payment {
@@ -79,7 +85,7 @@ interface Payment {
   installments?: number;
 }
 
-export default function POS({ storeId, user, settings, orders, products: propProducts, onLogout, updateStatus, isOffline, ecosystemUsage, refreshEcosystemUsage }: POSProps) {
+export default function POS({ storeId, user, settings, orders, products: propProducts, onLogout, updateStatus, isOffline, ecosystemUsage, refreshEcosystemUsage, billingReminder, onOpenBillingModal }: POSProps) {
   const navigate = useNavigate();
   const [products, setProducts] = useState<Product[]>(propProducts || []);
   const [managerModal, setManagerModal] = useState<{
@@ -3469,6 +3475,21 @@ export default function POS({ storeId, user, settings, orders, products: propPro
           <div className="fixed top-0 left-0 right-0 z-[99] bg-yellow-500 text-black py-2 px-4 flex items-center justify-center gap-2 font-bold shadow-lg animate-slide-down text-xs md:text-sm">
               <AlertCircle size={20} />
               <span>Atenção: Você atingiu {Math.floor((ecosystemUsage.ordersThisMonth / settings.maxOrdersPerMonth) * 100)}% do seu limite de pedidos mensal ({ecosystemUsage.ordersThisMonth}/{settings.maxOrdersPerMonth}).</span>
+          </div>
+      )}
+      {billingReminder && onOpenBillingModal && (
+          <div className="fixed bottom-4 right-4 z-[98] max-w-md bg-amber-50 border-2 border-amber-400 text-amber-950 py-3 px-4 rounded-2xl shadow-2xl flex items-center gap-3 text-xs font-bold">
+              <AlertCircle size={20} className="text-amber-600 shrink-0" />
+              <div className="flex-1">
+                Assinatura vence {billingReminder.daysRemaining === 1 ? 'em 1 dia' : `em ${billingReminder.daysRemaining ?? 0} dias`} ({billingReminder.formattedDueDate}).
+              </div>
+              <button
+                type="button"
+                onClick={onOpenBillingModal}
+                className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-xl font-black uppercase tracking-wider shrink-0 transition-colors"
+              >
+                Pagar Agora
+              </button>
           </div>
       )}
       {/* Left Side - Products */}

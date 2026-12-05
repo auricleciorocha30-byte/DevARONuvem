@@ -7,7 +7,14 @@ import { MercadoPagoConfig, Preference } from 'mercadopago';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 import crypto from 'crypto';
+import fs from 'fs';
 import { supabase } from './lib/supabase.ts';
+import { ALLOWED_EMAILS } from './constants.ts';
+import { calculateBillingCharge, computeNextDueAtAfterPayment, normalizeBillingConfig } from './lib/billing.ts';
+
+const firebaseAppletConfig = JSON.parse(
+  fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'firebase-applet-config.json'), 'utf-8')
+);
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -461,20 +468,489 @@ async function startServer() {
 
 
 
-  // Catch-all for API router to log 404s within the API prefix
-  apiRouter.all('*all', (req, res) => {
-    console.log(`[API 404] No match for: ${req.method} ${req.url}`);
-    res.status(404).json({ 
-      error: 'Endpoint de API não encontrado.',
-      method: req.method,
-      path: req.url,
-      fullPath: `/api${req.url}`
+  // =========================
+  // ECOSYSTEM BILLING ROUTES
+  // =========================
+  let masterMpCache: { expiresAt: number; data: { isActive: boolean; accessToken: string; publicKey: string; webhookSecret: string } } | null = null;
+
+  const maskSecret = (val: string) => {
+    if (!val) return '';
+    if (val.length <= 10) return '••••••••';
+    return `${val.slice(0, 8)}••••${val.slice(-4)}`;
+  };
+
+  const getMasterMpConfig = async () => {
+    if (masterMpCache && Date.now() < masterMpCache.expiresAt) {
+      return masterMpCache.data;
+    }
+    let dbRow: any = null;
+    try {
+      const { data } = await supabase
+        .from('ecosystem_billing_config')
+        .select('id, isActive, accessToken, publicKey, webhookSecret')
+        .eq('id', 'master')
+        .maybeSingle();
+      dbRow = data;
+    } catch (e) {
+      console.warn('[ECO BILLING] Could not read ecosystem_billing_config:', e);
+    }
+
+    const accessToken = (dbRow?.accessToken || '').trim();
+    const publicKey = (dbRow?.publicKey || '').trim();
+    const webhookSecret = (dbRow?.webhookSecret || '').trim();
+    const isActive = dbRow ? Boolean(dbRow.isActive) : false;
+
+    const resolved = { isActive, accessToken, publicKey, webhookSecret };
+    masterMpCache = { expiresAt: Date.now() + 30000, data: resolved };
+    return resolved;
+  };
+
+  const verifyMasterAdmin = async (req: express.Request): Promise<{ email: string } | null> => {
+    try {
+      const authHeader = req.headers.authorization || '';
+      const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+      if (!token || !firebaseAppletConfig?.apiKey) return null;
+
+      const resp = await fetch(
+        `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(firebaseAppletConfig.apiKey)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ idToken: token })
+        }
+      );
+      if (!resp.ok) return null;
+      const json = await resp.json() as any;
+      const user = json?.users?.[0];
+      if (!user?.email || !user?.emailVerified) return null;
+      if (!ALLOWED_EMAILS.includes(user.email)) return null;
+      return { email: user.email };
+    } catch {
+      return null;
+    }
+  };
+
+  const verifyAndConfirmEcosystemPayment = async (rawPaymentId: string, expectedStoreId?: string) => {
+    const paymentId = String(rawPaymentId || '').replace(/\D/g, '');
+    if (!paymentId) return { approved: false, status: 'invalid_id', message: 'ID de pagamento inválido.' };
+
+    const mpConfig = await getMasterMpConfig();
+    if (!mpConfig.accessToken) {
+      return { approved: false, status: 'not_configured', message: 'Mercado Pago do ecossistema não configurado.' };
+    }
+
+    const mpResp = await fetch(`https://api.mercadopago.com/v1/payments/${encodeURIComponent(paymentId)}`, {
+      headers: { Authorization: `Bearer ${mpConfig.accessToken}` }
+    });
+    if (!mpResp.ok) {
+      return { approved: false, status: 'mp_error', message: 'Não foi possível consultar o pagamento no Mercado Pago.' };
+    }
+    const payment = await mpResp.json() as any;
+
+    if (payment.status !== 'approved') {
+      return { approved: false, status: payment.status || 'pending', message: 'Pagamento ainda não aprovado.' };
+    }
+
+    const extRef = String(payment.external_reference || '');
+    if (!extRef.startsWith('eco_')) {
+      return { approved: false, status: 'not_ecosystem', message: 'Referência de pagamento inválida.' };
+    }
+
+    const refStoreId = payment.metadata?.store_id
+      ? String(payment.metadata.store_id)
+      : extRef.replace(/^eco_/, '').split('_')[0];
+
+    if (!refStoreId || (expectedStoreId && refStoreId !== expectedStoreId)) {
+      return { approved: false, status: 'store_mismatch', message: 'Pagamento não pertence a esta loja.' };
+    }
+
+    const { data: storeRow, error: storeErr } = await supabase
+      .from('store_profiles')
+      .select('id, slug, name, logoUrl, bannerUrl, address, whatsapp, isActive, createdAt, settings')
+      .eq('id', refStoreId)
+      .maybeSingle();
+
+    if (storeErr || !storeRow) {
+      return { approved: false, status: 'store_not_found', message: 'Loja não encontrada.' };
+    }
+
+    const parsedSettings = typeof storeRow.settings === 'string'
+      ? (() => { try { return JSON.parse(storeRow.settings); } catch { return {}; } })()
+      : (storeRow.settings || {});
+
+    const billing = normalizeBillingConfig(parsedSettings.billing);
+    const charge = calculateBillingCharge(billing);
+
+    if (charge.finalAmount > 0 && Number(payment.transaction_amount || 0) + 0.05 < charge.finalAmount) {
+      return { approved: false, status: 'amount_mismatch', message: 'Valor pago inferior ao valor do plano.' };
+    }
+
+    // Idempotency using single scalar field (zero history array needed)
+    if (billing.lastPaymentId === paymentId) {
+      return {
+        approved: true,
+        alreadyProcessed: true,
+        status: 'approved',
+        store: { ...storeRow, isActive: Boolean(storeRow.isActive), settings: parsedSettings }
+      };
+    }
+
+    const now = Date.now();
+    const nextDueAt = computeNextDueAtAfterPayment(billing.dueDay, billing.billingCycle, billing.nextDueAt, now);
+    const updatedSettings = {
+      ...parsedSettings,
+      billing: {
+        ...billing,
+        isAutoBillingActive: true,
+        nextDueAt,
+        lastPaidAt: now,
+        lastPaymentId: paymentId
+      }
+    };
+
+    const { data: updatedRows, error: updateErr } = await supabase
+      .from('store_profiles')
+      .eq('id', storeRow.id)
+      .update({
+        isActive: 1,
+        settings: JSON.stringify(updatedSettings)
+      });
+
+    if (updateErr) {
+      console.error('[ECO BILLING] Failed updating store after payment:', updateErr);
+      return { approved: false, status: 'db_error', message: 'Pagamento aprovado, mas houve erro ao renovar loja.' };
+    }
+
+    const finalStore = updatedRows?.[0]
+      ? { ...updatedRows[0], isActive: true, settings: updatedSettings }
+      : { ...storeRow, isActive: true, settings: updatedSettings };
+
+    return { approved: true, status: 'approved', store: finalStore };
+  };
+
+  apiRouter.get('/ecosystem-billing/config', async (req, res) => {
+    const master = await verifyMasterAdmin(req);
+    if (!master) return res.status(401).json({ error: 'Acesso não autorizado.' });
+
+    const cfg = await getMasterMpConfig();
+    res.json({
+      isActive: cfg.isActive,
+      publicKey: cfg.publicKey,
+      hasAccessToken: Boolean(cfg.accessToken),
+      accessTokenPreview: maskSecret(cfg.accessToken),
+      hasWebhookSecret: Boolean(cfg.webhookSecret),
+      webhookSecretPreview: maskSecret(cfg.webhookSecret)
     });
   });
 
-  // Mercado Pago Webhook Idempotency (In-memory cache)
-  // NOTE: For production, migrate this to Redis or a DATABASE table.
+  apiRouter.post('/ecosystem-billing/config', async (req, res) => {
+    const master = await verifyMasterAdmin(req);
+    if (!master) return res.status(401).json({ error: 'Acesso não autorizado.' });
+
+    try {
+      const { isActive, accessToken, publicKey, webhookSecret } = req.body || {};
+      const existing = await getMasterMpConfig();
+
+      const nextAccessToken = typeof accessToken === 'string' && accessToken.trim()
+        ? accessToken.trim()
+        : existing.accessToken;
+      const nextWebhookSecret = typeof webhookSecret === 'string' && webhookSecret.trim()
+        ? webhookSecret.trim()
+        : existing.webhookSecret;
+      const nextPublicKey = typeof publicKey === 'string' ? publicKey.trim() : existing.publicKey;
+      const nextIsActive = Boolean(isActive);
+
+      const { error } = await supabase.from('ecosystem_billing_config').upsert([{
+        id: 'master',
+        isActive: nextIsActive ? 1 : 0,
+        accessToken: nextAccessToken,
+        publicKey: nextPublicKey,
+        webhookSecret: nextWebhookSecret,
+        updatedAt: Date.now()
+      }]);
+
+      if (error) throw error;
+      masterMpCache = null;
+
+      res.json({
+        success: true,
+        isActive: nextIsActive,
+        publicKey: nextPublicKey,
+        hasAccessToken: Boolean(nextAccessToken),
+        accessTokenPreview: maskSecret(nextAccessToken),
+        hasWebhookSecret: Boolean(nextWebhookSecret),
+        webhookSecretPreview: maskSecret(nextWebhookSecret)
+      });
+    } catch (err: any) {
+      console.error('[ECO BILLING] Config save error:', err);
+      res.status(500).json({ error: 'Erro ao salvar configuração de cobrança.' });
+    }
+  });
+
+  apiRouter.get('/ecosystem-billing/public-status/:storeId', async (req, res) => {
+    const storeId = String(req.params.storeId || '').trim();
+    if (!storeId || storeId.length > 128) return res.status(400).json({ error: 'ID inválido.' });
+
+    try {
+      const [mpConfig, storeRes] = await Promise.all([
+        getMasterMpConfig(),
+        supabase.from('store_profiles').select('id, isActive, settings').eq('id', storeId).maybeSingle()
+      ]);
+
+      if (storeRes.error || !storeRes.data) {
+        return res.status(404).json({ error: 'Loja não encontrada.' });
+      }
+
+      const parsedSettings = typeof storeRes.data.settings === 'string'
+        ? (() => { try { return JSON.parse(storeRes.data.settings); } catch { return {}; } })()
+        : (storeRes.data.settings || {});
+
+      res.json({
+        storeId,
+        isActive: Boolean(storeRes.data.isActive),
+        isMasterPaymentConfigured: Boolean(mpConfig.isActive && mpConfig.accessToken),
+        billing: normalizeBillingConfig(parsedSettings.billing)
+      });
+    } catch (err) {
+      console.error('[ECO BILLING] public-status error:', err);
+      res.status(500).json({ error: 'Erro ao consultar status da assinatura.' });
+    }
+  });
+
+  apiRouter.post('/ecosystem-billing/create-pix', async (req, res) => {
+    const storeId = String(req.body?.storeId || '').trim();
+    if (!storeId || storeId.length > 128) return res.status(400).json({ error: 'Loja não identificada.' });
+
+    try {
+      const mpConfig = await getMasterMpConfig();
+      if (!mpConfig.isActive || !mpConfig.accessToken) {
+        return res.status(400).json({ error: 'Automação de pagamento Mercado Pago não está ativa no painel Master.' });
+      }
+
+      const { data: store, error } = await supabase
+        .from('store_profiles')
+        .select('id, slug, name, settings')
+        .eq('id', storeId)
+        .maybeSingle();
+
+      if (error || !store) return res.status(404).json({ error: 'Loja não encontrada.' });
+
+      const parsedSettings = typeof store.settings === 'string'
+        ? (() => { try { return JSON.parse(store.settings); } catch { return {}; } })()
+        : (store.settings || {});
+      const billing = normalizeBillingConfig(parsedSettings.billing);
+      const charge = calculateBillingCharge(billing);
+
+      if (charge.finalAmount <= 0) {
+        return res.status(400).json({ error: 'Valor da mensalidade não configurado para esta loja.' });
+      }
+
+      const host = req.get('host');
+      const notificationUrl = host && !host.includes('localhost')
+        ? `https://${host}/api/webhooks/ecosystem-mercadopago`
+        : undefined;
+
+      const payload = {
+        transaction_amount: Number(charge.finalAmount.toFixed(2)),
+        description: `Assinatura ${billing.billingCycle === 'ANNUAL' ? 'Anual' : 'Mensal'} - ${store.name}`,
+        payment_method_id: 'pix',
+        external_reference: `eco_${store.id}_${billing.billingCycle}_${Date.now()}`,
+        notification_url: notificationUrl,
+        metadata: {
+          type: 'ecosystem_subscription',
+          store_id: store.id,
+          cycle: billing.billingCycle
+        },
+        payer: {
+          email: `cobranca+${store.slug || store.id}@devaro.app`,
+          first_name: String(store.name || 'Lojista').slice(0, 60)
+        }
+      };
+
+      const resp = await fetch('https://api.mercadopago.com/v1/payments', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${mpConfig.accessToken}`,
+          'X-Idempotency-Key': `eco-pix-${store.id}-${Math.floor(Date.now() / 15000)}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify(payload)
+      });
+
+      const data = await resp.json() as any;
+      if (!resp.ok) {
+        console.error('[ECO BILLING] Create Pix Error:', data);
+        return res.status(400).json({ error: data.message || 'Erro ao gerar PIX no Mercado Pago.' });
+      }
+
+      res.json({
+        id: data.id,
+        qr_code: data.point_of_interaction?.transaction_data?.qr_code,
+        qr_code_base64: data.point_of_interaction?.transaction_data?.qr_code_base64,
+        amount: charge.finalAmount
+      });
+    } catch (err: any) {
+      console.error('[ECO BILLING] create-pix error:', err);
+      res.status(500).json({ error: 'Erro interno ao gerar PIX da assinatura.' });
+    }
+  });
+
+  apiRouter.post('/ecosystem-billing/create-preference', async (req, res) => {
+    const storeId = String(req.body?.storeId || '').trim();
+    const rawOrigin = typeof req.body?.returnOrigin === 'string' ? req.body.returnOrigin : '';
+    if (!storeId || storeId.length > 128) return res.status(400).json({ error: 'Loja não identificada.' });
+
+    try {
+      const mpConfig = await getMasterMpConfig();
+      if (!mpConfig.isActive || !mpConfig.accessToken) {
+        return res.status(400).json({ error: 'Automação de pagamento Mercado Pago não está ativa no painel Master.' });
+      }
+
+      const { data: store, error } = await supabase
+        .from('store_profiles')
+        .select('id, slug, name, settings')
+        .eq('id', storeId)
+        .maybeSingle();
+
+      if (error || !store) return res.status(404).json({ error: 'Loja não encontrada.' });
+
+      const parsedSettings = typeof store.settings === 'string'
+        ? (() => { try { return JSON.parse(store.settings); } catch { return {}; } })()
+        : (store.settings || {});
+      const billing = normalizeBillingConfig(parsedSettings.billing);
+      const charge = calculateBillingCharge(billing);
+
+      if (charge.finalAmount <= 0) {
+        return res.status(400).json({ error: 'Valor da mensalidade não configurado para esta loja.' });
+      }
+
+      const host = req.get('host') || 'localhost:3000';
+      let safeOrigin = `${req.protocol}://${host}`;
+      if (rawOrigin) {
+        try {
+          const u = new URL(rawOrigin);
+          if ((u.protocol === 'https:' || u.protocol === 'http:') && u.host === host) {
+            safeOrigin = u.origin;
+          }
+        } catch {}
+      }
+
+      const client = new MercadoPagoConfig({ accessToken: mpConfig.accessToken });
+      const preference = new Preference(client);
+      const slugQuery = store.slug ? `loja=${encodeURIComponent(store.slug)}&` : '';
+      const notificationUrl = !host.includes('localhost')
+        ? `https://${host}/api/webhooks/ecosystem-mercadopago`
+        : undefined;
+
+      const result = await preference.create({
+        body: {
+          items: [{
+            id: `eco_plan_${store.id}`,
+            title: `Assinatura ${billing.billingCycle === 'ANNUAL' ? 'Anual' : 'Mensal'} - ${store.name}`,
+            quantity: 1,
+            unit_price: charge.finalAmount,
+            currency_id: 'BRL'
+          }],
+          external_reference: `eco_${store.id}_${billing.billingCycle}_${Date.now()}`,
+          notification_url: notificationUrl,
+          metadata: {
+            type: 'ecosystem_subscription',
+            store_id: store.id,
+            cycle: billing.billingCycle
+          },
+          back_urls: {
+            success: `${safeOrigin}/?${slugQuery}billing_payment=success`,
+            failure: `${safeOrigin}/?${slugQuery}billing_payment=failure`,
+            pending: `${safeOrigin}/?${slugQuery}billing_payment=pending`
+          },
+          auto_return: 'approved' as const
+        }
+      });
+
+      res.json({
+        id: result.id,
+        init_point: result.init_point,
+        amount: charge.finalAmount
+      });
+    } catch (err: any) {
+      console.error('[ECO BILLING] create-preference error:', err);
+      res.status(500).json({ error: 'Erro ao gerar link de pagamento Mercado Pago.' });
+    }
+  });
+
+  apiRouter.get('/ecosystem-billing/verify-payment/:paymentId', async (req, res) => {
+    const paymentId = String(req.params.paymentId || '').trim();
+    const storeId = typeof req.query.storeId === 'string' ? req.query.storeId.trim() : undefined;
+    try {
+      const outcome = await verifyAndConfirmEcosystemPayment(paymentId, storeId);
+      res.json(outcome);
+    } catch (err) {
+      console.error('[ECO BILLING] verify-payment error:', err);
+      res.status(500).json({ approved: false, message: 'Erro ao verificar pagamento.' });
+    }
+  });
+
+  // Mercado Pago Webhook Idempotency (Bounded in-memory cache)
   const processedNotifications = new Set<string>();
+  const trackNotification = (notificationId: string) => {
+    if (!notificationId) return;
+    if (processedNotifications.size >= 500) {
+      const oldest = processedNotifications.values().next().value;
+      if (oldest) processedNotifications.delete(oldest);
+    }
+    processedNotifications.add(notificationId);
+    setTimeout(() => processedNotifications.delete(notificationId), 3600000);
+  };
+
+  apiRouter.post('/webhooks/ecosystem-mercadopago', async (req, res) => {
+    try {
+      const signatureHeader = req.headers['x-signature'] as string;
+      const requestId = req.headers['x-request-id'] as string;
+      const mpConfig = await getMasterMpConfig();
+
+      if (mpConfig.webhookSecret && signatureHeader) {
+        const parts = signatureHeader.split(',');
+        const tsPart = parts.find(p => p.trim().startsWith('ts='));
+        const v1Part = parts.find(p => p.trim().startsWith('v1='));
+        if (tsPart && v1Part && requestId) {
+          const ts = tsPart.split('=')[1]?.trim();
+          const v1 = v1Part.split('=')[1]?.trim();
+          const nowSec = Math.floor(Date.now() / 1000);
+          if (!ts || Math.abs(nowSec - parseInt(ts, 10)) > 300) {
+            return res.status(403).send('Signature expired');
+          }
+          const resourceId = req.body?.data?.id || req.body?.id || req.query?.['data.id'];
+          if (resourceId && v1) {
+            const manifest = `id:${resourceId};request-id:${requestId};ts:${ts};`;
+            const computed = crypto.createHmac('sha256', mpConfig.webhookSecret).update(manifest).digest('hex');
+            const bufA = Buffer.from(computed, 'hex');
+            const bufB = Buffer.from(v1, 'hex');
+            if (bufA.length !== bufB.length || !crypto.timingSafeEqual(bufA, bufB)) {
+              return res.status(403).send('Invalid signature');
+            }
+          }
+        }
+      }
+
+      const notificationKey = requestId ? `eco_${requestId}` : (req.body?.id ? `eco_${req.body.id}` : '');
+      if (notificationKey && processedNotifications.has(notificationKey)) {
+        return res.status(200).send('Already processed');
+      }
+
+      const action = req.body?.action || req.body?.topic || req.query?.topic;
+      const dataId = req.body?.data?.id || req.body?.id || req.query?.['data.id'] || req.query?.id;
+
+      if (dataId && (action === 'payment.created' || action === 'payment.updated' || action === 'payment' || req.body?.type === 'payment')) {
+        await verifyAndConfirmEcosystemPayment(String(dataId));
+      }
+
+      if (notificationKey) trackNotification(notificationKey);
+      res.status(200).json({ status: 'success' });
+    } catch (error) {
+      console.error('[ECO MP WEBHOOK] Unexpected error:', error);
+      res.status(500).json({ error: 'Internal server error' });
+    }
+  });
 
   /**
    * HMAC-SHA256 Signature Verification for Mercado Pago (Multi-store)
@@ -504,38 +980,35 @@ async function startServer() {
 
       if (!webhookSecret) {
         console.warn(`[MP WEBHOOK] Webhook secret not configured for store ${storeId}. Skipping verification.`);
-        // Note: For high security, you should return 403 here instead of continuing.
-        // But to avoid blocking notifications before the user configures it, we log it.
       }
 
       // 1. Signature Validation (Only if secret is configured)
       if (webhookSecret && signatureHeader) {
         const parts = signatureHeader.split(',');
-        const tsPart = parts.find(p => p.startsWith('ts='));
-        const v1Part = parts.find(p => p.startsWith('v1='));
+        const tsPart = parts.find(p => p.trim().startsWith('ts='));
+        const v1Part = parts.find(p => p.trim().startsWith('v1='));
 
         if (tsPart && v1Part && requestId) {
-          const ts = tsPart.split('=')[1];
-          const v1 = v1Part.split('=')[1];
+          const ts = tsPart.split('=')[1]?.trim();
+          const v1 = v1Part.split('=')[1]?.trim();
           
           const now = Math.floor(Date.now() / 1000);
-          if (Math.abs(now - parseInt(ts)) > 300) {
+          if (!ts || Math.abs(now - parseInt(ts, 10)) > 300) {
             console.warn('[MP WEBHOOK] Signature expired');
             return res.status(403).send('Signature expired');
           }
 
           const resourceId = req.body?.data?.id || req.body?.id;
-          if (resourceId) {
+          if (resourceId && v1) {
             const manifest = `id:${resourceId};request-id:${requestId};ts:${ts};`;
             const computedSignature = crypto
               .createHmac('sha256', webhookSecret)
               .update(manifest)
               .digest('hex');
 
-            const isValid = crypto.timingSafeEqual(
-                Buffer.from(computedSignature, 'hex'),
-                Buffer.from(v1, 'hex')
-            );
+            const bufA = Buffer.from(computedSignature, 'hex');
+            const bufB = Buffer.from(v1, 'hex');
+            const isValid = bufA.length === bufB.length && crypto.timingSafeEqual(bufA, bufB);
 
             if (!isValid) {
               console.warn(`[MP WEBHOOK] Invalid signature for Store: ${storeId}, Resource: ${resourceId}`);
@@ -558,14 +1031,11 @@ async function startServer() {
       console.log(`[MP WEBHOOK] Validated for Store ${storeId}. Action: ${action}, Data ID: ${dataId}`);
 
       if ((action === 'payment.created' || action === 'payment.updated' || req.body.topic === 'payment') && store.dbUrl) {
-         // Connect to the specific store's database for processing
-         // In this ERP, we typically would update the order status.
          console.log(`[MP WEBHOOK] Store ${storeId} payment update needed for ${dataId}`);
       }
 
       if (notificationId) {
-        processedNotifications.add(notificationId);
-        setTimeout(() => processedNotifications.delete(notificationId), 3600000);
+        trackNotification(notificationId);
       }
 
       res.status(200).json({ status: 'success' });
@@ -574,6 +1044,17 @@ async function startServer() {
       console.error('[MP WEBHOOK] Unexpected error:', error);
       res.status(500).json({ error: 'Internal server error' });
     }
+  });
+
+  // Catch-all for API router to log 404s within the API prefix (kept last!)
+  apiRouter.all('*all', (req, res) => {
+    console.log(`[API 404] No match for: ${req.method} ${req.url}`);
+    res.status(404).json({ 
+      error: 'Endpoint de API não encontrado.',
+      method: req.method,
+      path: req.url,
+      fullPath: `/api${req.url}`
+    });
   });
 
   // Vite middleware for development

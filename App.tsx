@@ -24,10 +24,14 @@ import {
   AlertTriangle,
   Truck,
   CheckCircle2,
-  Tag
+  Tag,
+  Clock,
+  CreditCard
 } from 'lucide-react';
 import { supabase } from './lib/supabase.ts';
 import { getComboItems } from './lib/formatters.ts';
+import { getStoreBillingStatus, StoreBillingStatus } from './lib/billing.ts';
+import { StoreBillingModal } from './components/StoreBillingModal.tsx';
 import { Product, Order, StoreSettings, Waitstaff, OrderStatus, StoreProfile } from './types.ts';
 import { INITIAL_SETTINGS } from './constants.ts';
 
@@ -119,6 +123,8 @@ function StoreContext() {
   const [currentStore, setCurrentStore] = useState<StoreProfile | null>(null);
   const [loadingStore, setLoadingStore] = useState(!!storeSlug);
   const [storeError, setStoreError] = useState<{message: string, isSuspended: boolean} | null>(null);
+  const [isBillingModalOpen, setIsBillingModalOpen] = useState(false);
+  const [billingNow, setBillingNow] = useState(() => Date.now());
 
   const [products, setProducts] = useState<Product[]>([]);
   const [settings, setSettings] = useState<StoreSettings>(INITIAL_SETTINGS);
@@ -126,6 +132,19 @@ function StoreContext() {
   const [orders, setOrders] = useState<Order[]>([]);
   const [isOffline, setIsOffline] = useState(!navigator.onLine);
   const [backendStatus, setBackendStatus] = useState<'checking' | 'ok' | 'fail'>('checking');
+
+  const billingStatus = useMemo<StoreBillingStatus | null>(() => {
+    if (!currentStore) return null;
+    return getStoreBillingStatus(settings, currentStore.isActive ?? true, billingNow);
+  }, [currentStore, settings, billingNow]);
+
+  useEffect(() => {
+    if (!billingStatus?.isAutoBillingActive) return;
+    const timer = setInterval(() => {
+      if (!document.hidden) setBillingNow(Date.now());
+    }, 60000);
+    return () => clearInterval(timer);
+  }, [billingStatus?.isAutoBillingActive]);
   
   // Diagnostic backend check
   useEffect(() => {
@@ -322,11 +341,9 @@ function StoreContext() {
       if (!data) {
         console.warn(`Store not found for slug: ${normalizedSlug}`);
         setStoreError({message: `Loja não encontrada (slug: ${normalizedSlug}). Verifique o endereço.`, isSuspended: false});
-      } else if (!data.isActive && data.isactive !== true) {
-        setStoreError({message: 'Esta conta está temporariamente suspensa.', isSuspended: true});
       } else {
         const storeData = data as any;
-        let parsedSettings = {};
+        let parsedSettings: any = {};
         if (typeof storeData.settings === 'string') {
             try {
                 parsedSettings = JSON.parse(storeData.settings);
@@ -337,29 +354,72 @@ function StoreContext() {
             parsedSettings = storeData.settings;
         }
         
-        const mergedSettings = { ...INITIAL_SETTINGS, ...parsedSettings };
-        
-        const fullStoreData = { 
+        let mergedSettings = { ...INITIAL_SETTINGS, ...parsedSettings };
+        let isStoreActive = Boolean(storeData.isActive ?? storeData.isactive ?? true);
+
+        let fullStoreData: StoreProfile = { 
           ...storeData, 
-          isActive: storeData.isActive ?? storeData.isactive ?? true,
+          isActive: isStoreActive,
           settings: mergedSettings 
         };
 
+        // Handle Checkout Pro redirect back (?loja=...&billing_payment=success&payment_id=...)
+        try {
+          const mainParams = new URLSearchParams(window.location.search);
+          const hashQuery = window.location.hash.includes('?') ? window.location.hash.split('?')[1] : '';
+          const hashParams = new URLSearchParams(hashQuery);
+          const billingPaymentFlag = mainParams.get('billing_payment') || hashParams.get('billing_payment');
+          const returnedPaymentId = mainParams.get('payment_id') || mainParams.get('collection_id') || hashParams.get('payment_id') || hashParams.get('collection_id');
+
+          if (billingPaymentFlag === 'success' && returnedPaymentId && fullStoreData.id) {
+            const verifyResp = await fetch(`/api/ecosystem-billing/verify-payment/${encodeURIComponent(returnedPaymentId)}?storeId=${encodeURIComponent(fullStoreData.id)}`);
+            const verifyData = await verifyResp.json();
+            if (verifyData?.approved && verifyData?.store) {
+              const verifiedSettings = { ...INITIAL_SETTINGS, ...(verifyData.store.settings || {}) };
+              fullStoreData = {
+                ...fullStoreData,
+                ...verifyData.store,
+                isActive: true,
+                settings: verifiedSettings
+              };
+              mergedSettings = verifiedSettings;
+              isStoreActive = true;
+            }
+            const cleanUrl = `${window.location.pathname}?loja=${encodeURIComponent(normalizedSlug)}${window.location.hash.split('?')[0] || ''}`;
+            window.history.replaceState({}, document.title, cleanUrl);
+          }
+        } catch (billingErr) {
+          console.warn('Erro ao verificar retorno do pagamento da assinatura:', billingErr);
+        }
+
+        const resolvedBilling = getStoreBillingStatus(mergedSettings, isStoreActive, Date.now());
+        setBillingNow(Date.now());
+
+        if (!isStoreActive && !(resolvedBilling.isAutoBillingActive && resolvedBilling.charge.finalAmount > 0)) {
+          setStoreError({message: 'Esta conta está temporariamente suspensa.', isSuspended: true});
+          return;
+        }
+
+        setStoreError(null);
         setCurrentStore(fullStoreData);
         setSettings(mergedSettings);
         applyColors(mergedSettings);
         
-        // Connect to specific DB if configured
-        if (fullStoreData.dbUrl && fullStoreData.dbAuthToken) {
-            console.log("Connecting to dedicated DB for store:", fullStoreData.name);
-            (supabase as any).connectToStore(fullStoreData.dbUrl, fullStoreData.dbAuthToken);
-            // Run cleanup in background once a day
-            const lastCleanup = localStorage.getItem(`last_cleanup_${fullStoreData.id}`);
-            const today = new Date().toISOString().split('T')[0];
-            if (lastCleanup !== today) {
-                localStorage.setItem(`last_cleanup_${fullStoreData.id}`, today);
-                (supabase as any).cleanupOldData(fullStoreData.id, mergedSettings.dataRetentionDays || 40);
-            }
+        // Connect to specific DB only when not blocked by overdue billing
+        if (!resolvedBilling.isBlockedByBilling) {
+          if (fullStoreData.dbUrl && fullStoreData.dbAuthToken) {
+              console.log("Connecting to dedicated DB for store:", fullStoreData.name);
+              (supabase as any).connectToStore(fullStoreData.dbUrl, fullStoreData.dbAuthToken);
+              // Run cleanup in background once a day
+              const lastCleanup = localStorage.getItem(`last_cleanup_${fullStoreData.id}`);
+              const today = new Date().toISOString().split('T')[0];
+              if (lastCleanup !== today) {
+                  localStorage.setItem(`last_cleanup_${fullStoreData.id}`, today);
+                  (supabase as any).cleanupOldData(fullStoreData.id, mergedSettings.dataRetentionDays || 40);
+              }
+          }
+        } else {
+          (supabase as any).disconnectStore();
         }
 
         // Cache store profile
@@ -533,17 +593,17 @@ function StoreContext() {
   }, [currentStore]);
 
   useEffect(() => {
-    // Only fetch dashboard quota usage counts for staff/admin views, not public /cardapio customers
+    // Only fetch dashboard quota usage counts for staff/admin views, not public /cardapio customers or blocked stores
     const isPublicCardapio = location.pathname.startsWith('/cardapio') && !isStaffSessionActive;
-    if (!currentStore || isPublicCardapio) return;
+    if (!currentStore || isPublicCardapio || billingStatus?.isBlockedByBilling) return;
     if (ecosystemLoadedRef.current === currentStore.id) return;
     loadEcosystemUsage();
-  }, [currentStore, isStaffSessionActive, location.pathname, loadEcosystemUsage]);
+  }, [currentStore, isStaffSessionActive, location.pathname, loadEcosystemUsage, billingStatus?.isBlockedByBilling]);
 
   const lastSyncTimeRef = useRef<number>(0);
 
   const syncOrders = useCallback(async () => {
-    if (!currentStore) return;
+    if (!currentStore || billingStatus?.isBlockedByBilling) return;
     if (document.hidden) return; 
     if (!navigator.onLine) return;
 
@@ -627,10 +687,10 @@ function StoreContext() {
       setLastSyncTime(syncStartTime);
     } catch (err) { console.warn('Erro Sync', err); }
     finally { setIsSyncing(false); }
-  }, [currentStore, mapOrderFromDb, settings?.shiftAutomation, settings?.isStoreOpen, location.pathname, isStaffSessionActive]);
+  }, [currentStore, billingStatus?.isBlockedByBilling, mapOrderFromDb, settings?.shiftAutomation, settings?.isStoreOpen, location.pathname, isStaffSessionActive]);
 
   useEffect(() => {
-    if (!currentStore) return;
+    if (!currentStore || billingStatus?.isBlockedByBilling) return;
 
     // Load products and categories from cache immediately for instant startup
     const cachedProducts = localStorage.getItem(`products_cache_${currentStore.id}`);
@@ -692,10 +752,13 @@ function StoreContext() {
     };
 
     fetchMetadata();
-  }, [currentStore, mapProductFromDb]);
+  }, [currentStore, billingStatus?.isBlockedByBilling, mapProductFromDb]);
 
   useEffect(() => {
-    if (!currentStore) return;
+    if (!currentStore || billingStatus?.isBlockedByBilling) {
+      if (syncIntervalRef.current) clearInterval(syncIntervalRef.current);
+      return;
+    }
 
     const isPublicCardapio = location.pathname.startsWith('/cardapio') && !isStaffSessionActive;
     if (isPublicCardapio) {
@@ -749,7 +812,7 @@ function StoreContext() {
       if (syncIntervalRef.current) clearInterval(syncIntervalRef.current);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [currentStore, mapOrderFromDb, mapProductFromDb, syncOrders, settings?.syncIntervals, location.pathname, isStaffSessionActive]);
+  }, [currentStore, billingStatus?.isBlockedByBilling, mapOrderFromDb, mapProductFromDb, syncOrders, settings?.syncIntervals, location.pathname, isStaffSessionActive]);
 
   const addOrder = async (order: Order) => {
     if (settings?.maxOrdersPerMonth && currentStore?.id) {
@@ -1133,7 +1196,81 @@ function StoreContext() {
     applyColors(newSettings);
   };
 
+  const handleBillingPaymentConfirmed = useCallback((updatedStore: StoreProfile) => {
+    const nextSettings = { ...INITIAL_SETTINGS, ...(updatedStore.settings || {}) };
+    const normalized: StoreProfile = {
+      ...(currentStore || ({} as StoreProfile)),
+      ...updatedStore,
+      isActive: true,
+      settings: nextSettings
+    };
+    setCurrentStore(normalized);
+    setSettings(nextSettings);
+    applyColors(nextSettings);
+    setStoreError(null);
+    setIsBillingModalOpen(false);
+    setBillingNow(Date.now());
+    if (normalized.slug) {
+      localStorage.setItem(`store_profile_${normalized.slug.toLowerCase()}`, JSON.stringify(normalized));
+    }
+    if (normalized.dbUrl && normalized.dbAuthToken) {
+      (supabase as any).connectToStore(normalized.dbUrl, normalized.dbAuthToken);
+    }
+  }, [applyColors, currentStore]);
+
+  const pwaTargetRoute = useMemo(() => {
+    try {
+      const urlParams = new URLSearchParams(window.location.search);
+      const searchType = urlParams.get('type') || searchParams.get('type');
+
+      if (searchType === 'pdv') return '/pdv';
+      if (searchType === 'atendente' || searchType === 'atendimento') return '/atendimento';
+      if (searchType === 'entregador' || searchType === 'entregas') return '/entregas';
+      if (searchType === 'cardapio') return '/cardapio';
+      if (searchType === 'cozinha' || searchType === 'producao') return '/cozinha';
+      if (searchType === 'tv') return '/tv';
+    } catch (e) {}
+    return null;
+  }, [searchParams]);
+
   if (loadingStore) return <div className="min-h-screen bg-slate-900 flex items-center justify-center"><Loader2 className="animate-spin text-secondary" size={48} /></div>;
+
+  const isMasterOrPaymentRoute = location.pathname.startsWith('/master') || location.pathname.startsWith('/pagamento-ok') || !storeSlug;
+  const isMenuRoute = location.pathname.startsWith('/cardapio') || (location.pathname === '/' && pwaTargetRoute === '/cardapio');
+  const adminManagedPaths = ['/', '/pedidos', '/cardapio-admin', '/equipe', '/clientes', '/etiquetas', '/integracoes', '/configuracoes'];
+  const isAdminPath = adminManagedPaths.includes(location.pathname) && !(location.pathname === '/' && pwaTargetRoute && pwaTargetRoute !== '/pdv');
+  const isBillingManagementRoute = isAdminPath || location.pathname.startsWith('/pdv') || (location.pathname === '/' && pwaTargetRoute === '/pdv') || location.pathname.startsWith('/login');
+
+  if (!isMasterOrPaymentRoute && billingStatus?.isBlockedByBilling && currentStore) {
+    if (isMenuRoute || !isBillingManagementRoute) {
+      return (
+        <div className="min-h-screen bg-slate-900 flex items-center justify-center p-6 text-center">
+          <div className="bg-white p-10 rounded-[3rem] shadow-2xl max-w-sm space-y-5">
+            <div className="w-20 h-20 bg-amber-50 rounded-full flex items-center justify-center mx-auto">
+              <AlertTriangle size={44} className="text-amber-500" />
+            </div>
+            <h1 className="text-2xl font-brand font-bold text-slate-800">Unidade Indisponível</h1>
+            <p className="text-slate-500 text-sm font-medium leading-relaxed">
+              {isMenuRoute
+                ? 'Esta unidade está temporariamente indisponível para pedidos no momento.'
+                : 'Unidade temporariamente indisponível no momento. Consulte o responsável no Painel Administrativo ou PDV.'}
+            </p>
+          </div>
+        </div>
+      );
+    }
+
+    return (
+      <div className="min-h-screen bg-slate-950 flex items-center justify-center p-4 overflow-y-auto">
+        <StoreBillingModal
+          embedded
+          store={currentStore}
+          billingStatus={billingStatus}
+          onPaymentConfirmed={handleBillingPaymentConfirmed}
+        />
+      </div>
+    );
+  }
 
   if (storeError) {
     return (
@@ -1171,21 +1308,6 @@ function StoreContext() {
 
   const lojaParam = storeSlug ? `?loja=${storeSlug}` : '';
   const loginRedirect = `/login${lojaParam}${lojaParam ? '&' : '?'}view=login`;
-
-  const pwaTargetRoute = (() => {
-    try {
-      const urlParams = new URLSearchParams(window.location.search);
-      const searchType = urlParams.get('type') || searchParams.get('type');
-
-      if (searchType === 'pdv') return '/pdv';
-      if (searchType === 'atendente' || searchType === 'atendimento') return '/atendimento';
-      if (searchType === 'entregador' || searchType === 'entregas') return '/entregas';
-      if (searchType === 'cardapio') return '/cardapio';
-      if (searchType === 'cozinha' || searchType === 'producao') return '/cozinha';
-      if (searchType === 'tv') return '/tv';
-    } catch (e) {}
-    return null;
-  })();
 
   return (
     <React.Suspense fallback={<div className="min-h-screen bg-slate-900 flex items-center justify-center"><Loader2 className="animate-spin text-secondary" size={48} /></div>}>
@@ -1245,6 +1367,12 @@ function StoreContext() {
             isOffline={isOffline}
             ecosystemUsage={ecosystemUsage}
             refreshEcosystemUsage={loadEcosystemUsage}
+            billingReminder={billingStatus?.isExpiringSoon && !billingStatus.isBlockedByBilling ? {
+              daysRemaining: billingStatus.daysRemaining,
+              formattedDueDate: billingStatus.formattedDueDate,
+              amount: billingStatus.charge.finalAmount
+            } : null}
+            onOpenBillingModal={() => setIsBillingModalOpen(true)}
           />
         ) : (
           <Navigate to={`/login${lojaParam}${lojaParam ? '&' : '?'}role=atendente&target=/pdv`} replace />
@@ -1272,7 +1400,12 @@ function StoreContext() {
         ) : !storeSlug ? <SuperAdminPanel /> : (
           adminUser && adminUser.store_id === currentStore?.id ? (
             adminUser.role === 'GERENTE' ? 
-              <AdminLayout settings={settings} onLogout={() => handleSetUser(null)} /> : 
+              <AdminLayout
+                settings={settings}
+                onLogout={() => handleSetUser(null)}
+                billingStatus={billingStatus}
+                onOpenBillingModal={() => setIsBillingModalOpen(true)}
+              /> : 
               adminUser.role === 'ENTREGADOR' ?
                 <Navigate to={`/entregas${lojaParam}`} /> :
                 <Navigate to={`/atendimento${lojaParam}`} />
@@ -1350,11 +1483,29 @@ function StoreContext() {
 
       <Route path="*" element={<Navigate to={storeSlug ? `/cardapio${lojaParam}` : "/"} />} />
       </Routes>
+      {isBillingModalOpen && currentStore && billingStatus && isBillingManagementRoute && (
+        <StoreBillingModal
+          store={currentStore}
+          billingStatus={billingStatus}
+          onClose={() => setIsBillingModalOpen(false)}
+          onPaymentConfirmed={handleBillingPaymentConfirmed}
+        />
+      )}
     </React.Suspense>
   );
 }
 
-function AdminLayout({ settings, onLogout }: { settings: StoreSettings, onLogout: () => void }) {
+function AdminLayout({
+  settings,
+  onLogout,
+  billingStatus,
+  onOpenBillingModal
+}: {
+  settings: StoreSettings;
+  onLogout: () => void;
+  billingStatus?: StoreBillingStatus | null;
+  onOpenBillingModal?: () => void;
+}) {
   const location = useLocation();
   const [searchParams] = useSearchParams();
   const storeSlug = useMemo(() => searchParams.get('loja'), [searchParams]);
@@ -1409,7 +1560,33 @@ function AdminLayout({ settings, onLogout }: { settings: StoreSettings, onLogout
         </nav>
         <div className="p-4 border-t border-white/10"><button onClick={onLogout} className="w-full flex items-center gap-3 p-3 text-red-400 font-bold"><LogOut size={18} /> Sair</button></div>
       </aside>
-      <main className="flex-1 overflow-y-auto overflow-x-hidden md:p-8 p-4 bg-gray-50"><Outlet /></main>
+      <main className="flex-1 overflow-y-auto overflow-x-hidden md:p-8 p-4 bg-gray-50">
+        {billingStatus && !billingStatus.isBlockedByBilling && billingStatus.isExpiringSoon && onOpenBillingModal && (
+          <div className="mb-6 bg-amber-50 border-2 border-amber-300 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-sm no-print">
+            <div className="flex items-start sm:items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+                <Clock size={20} />
+              </div>
+              <div>
+                <p className="text-sm font-black text-amber-950">
+                  Lembrete: sua assinatura ({billingStatus.cycleLabel}) vence {billingStatus.daysRemaining === 1 ? 'amanhã' : `em ${billingStatus.daysRemaining ?? 0} dias`} ({billingStatus.formattedDueDate}).
+                </p>
+                <p className="text-xs font-bold text-amber-800">
+                  Valor: {new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(billingStatus.charge.finalAmount)} — pague antes do vencimento para evitar bloqueio automático.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onOpenBillingModal}
+              className="px-4 py-2.5 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 shrink-0 shadow transition-colors"
+            >
+              <CreditCard size={16} /> Pagar Agora
+            </button>
+          </div>
+        )}
+        <Outlet />
+      </main>
       <nav className="fixed bottom-0 left-0 right-0 bg-white border-t h-20 md:hidden flex items-center overflow-x-auto no-scrollbar z-50 no-print px-2">
         {menuItems.map(item => (
           <Link key={item.to} to={item.to} className={`flex flex-col items-center justify-center gap-1 flex-shrink-0 min-w-[72px] h-full ${location.pathname + location.search === item.to ? 'text-secondary' : 'text-gray-400'}`}>

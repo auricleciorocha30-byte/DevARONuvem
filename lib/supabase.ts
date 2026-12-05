@@ -8,8 +8,14 @@
 const DEFAULT_TURSO_URL = 'https://produtodevaro-auricleciorocha30-byte.aws-us-east-1.turso.io';
 const DEFAULT_TURSO_AUTH_TOKEN = 'eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCJ9.eyJhIjoicnciLCJpYXQiOjE3NzIxMzYwOTMsImlkIjoiMDE5YzliNzctZGMwMS03MmIwLWFmYWItYWRlOGY0MjM5YTBjIiwicmlkIjoiYTQyYjFmY2EtYjc0YS00MGMwLTk3M2QtODlmNmFlMTBkYzFiIn0.A7LAbG4yZ70-XPczvHXgaVUm2t_rJuTlsMpefd86FVprMb50rPZU5aICZdVvQvXpdnwOiav_nNMRCOOmi2cQDQ';
 
-const getTursoUrl = () => typeof window !== 'undefined' ? localStorage.getItem('master_db_url') || DEFAULT_TURSO_URL : DEFAULT_TURSO_URL;
-const getTursoAuthToken = () => typeof window !== 'undefined' ? localStorage.getItem('master_db_token') || DEFAULT_TURSO_AUTH_TOKEN : DEFAULT_TURSO_AUTH_TOKEN;
+const getTursoUrl = () =>
+  typeof window !== 'undefined'
+    ? localStorage.getItem('master_db_url') || DEFAULT_TURSO_URL
+    : DEFAULT_TURSO_URL;
+const getTursoAuthToken = () =>
+  typeof window !== 'undefined'
+    ? localStorage.getItem('master_db_token') || DEFAULT_TURSO_AUTH_TOKEN
+    : DEFAULT_TURSO_AUTH_TOKEN;
 
 // Native fetch implementation to avoid library side effects
 async function executeSql(sql: string, args: any[] = []) {
@@ -128,6 +134,14 @@ const SCHEMA_STATEMENTS = [
     dbUrl TEXT,
     dbAuthToken TEXT,
     mercadopago_webhook_secret TEXT
+  )`,
+  `CREATE TABLE IF NOT EXISTS ecosystem_billing_config (
+    id TEXT PRIMARY KEY,
+    isActive INTEGER DEFAULT 0,
+    accessToken TEXT,
+    publicKey TEXT,
+    webhookSecret TEXT,
+    updatedAt INTEGER
   )`,
   `CREATE TABLE IF NOT EXISTS categories (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -273,6 +287,9 @@ const TABLE_COLUMNS: { [key: string]: string[] } = {
     'id', 'slug', 'name', 'logoUrl', 'bannerUrl', 'address', 'whatsapp', 
     'isActive', 'createdAt', 'settings', 'dbUrl', 'dbAuthToken', 'mercadopago_webhook_secret'
   ],
+  ecosystem_billing_config: [
+    'id', 'isActive', 'accessToken', 'publicKey', 'webhookSecret', 'updatedAt'
+  ],
   categories: [
     'id', 'store_id', 'name'
   ],
@@ -307,7 +324,7 @@ const TABLE_COLUMNS: { [key: string]: string[] } = {
 };
 
 let schemaInitializedVersion = '';
-const CURRENT_SCHEMA_VERSION = 'v8';
+const CURRENT_SCHEMA_VERSION = 'v9';
 let initializationPromise: Promise<void> | null = null;
 const MAIN_SCHEMA_CACHE_KEY = `turso_schema_main_${CURRENT_SCHEMA_VERSION}`;
 
@@ -408,7 +425,7 @@ function getColumnNamesFromResult(resItem: any): string[] {
 
 async function runSchemaMigration(url: string, token: string, includeMainTables: boolean) {
   const createStmts = SCHEMA_STATEMENTS
-    .filter(s => includeMainTables || !s.includes('CREATE TABLE IF NOT EXISTS store_profiles'))
+    .filter(s => includeMainTables || (!s.includes('CREATE TABLE IF NOT EXISTS store_profiles') && !s.includes('CREATE TABLE IF NOT EXISTS ecosystem_billing_config')))
     .map(q => ({ q }));
   await executeRawBatch(url, token, createStmts);
 
@@ -567,7 +584,7 @@ class TursoBridge {
   // ... (rest of methods)
 
   private async executeQuery(sql: string, args: any[]) {
-      const useStoreDb = TursoBridge.storeDbUrl && TursoBridge.storeDbToken && this.tableName !== 'store_profiles';
+      const useStoreDb = TursoBridge.storeDbUrl && TursoBridge.storeDbToken && this.tableName !== 'store_profiles' && this.tableName !== 'ecosystem_billing_config';
       
       const targetUrl = useStoreDb ? TursoBridge.storeDbUrl! : getTursoUrl();
       const targetToken = useStoreDb ? TursoBridge.storeDbToken! : getTursoAuthToken();
@@ -794,7 +811,7 @@ class TursoBridge {
       // Only ensure schema on Main DB or if we are on Main DB
       // If we are on Store DB, we assume schema exists or we should ensure it there too?
       // For now, let's just ensure schema on Main DB to be safe for store_profiles
-      if (this.tableName === 'store_profiles') {
+      if (this.tableName === 'store_profiles' || this.tableName === 'ecosystem_billing_config') {
           await ensureSchema();
       }
       return this.get().then(onfulfilled, onrejected);
@@ -806,7 +823,7 @@ class TursoBridge {
 
   async single() {
     this.limitCount = 1;
-    if (this.tableName === 'store_profiles') await ensureSchema();
+    if (this.tableName === 'store_profiles' || this.tableName === 'ecosystem_billing_config') await ensureSchema();
     const { data, error } = await this.get();
     if (error) return { data: null, error };
     if (!data || data.length === 0) return { data: null, error: { message: "Row not found" } };
@@ -815,7 +832,7 @@ class TursoBridge {
 
   async maybeSingle() {
     this.limitCount = 1;
-    if (this.tableName === 'store_profiles') await ensureSchema();
+    if (this.tableName === 'store_profiles' || this.tableName === 'ecosystem_billing_config') await ensureSchema();
     const { data, error } = await this.get();
     if (error) return { data: null, error };
     return { data: data && data.length > 0 ? data[0] : null, error: null };
@@ -856,7 +873,7 @@ class TursoBridge {
           try { processedRow.items = JSON.parse(processedRow.items); } catch (e) {}
         }
 
-        if (this.tableName === 'store_profiles') {
+        if (this.tableName === 'store_profiles' || this.tableName === 'ecosystem_billing_config') {
              processedRow.isActive = Boolean(processedRow.isActive);
         }
         if (this.tableName === 'products') {
@@ -1108,7 +1125,7 @@ class TursoBridge {
         console.error("Tentativa de DELETE sem filtros bloqueada por segurança.");
         return { data: null, error: { message: "Filtros são necessários para exclusão." } };
     }
-    if (this.tableName === 'store_profiles') await ensureSchema();
+    if (this.tableName === 'store_profiles' || this.tableName === 'ecosystem_billing_config') await ensureSchema();
     try {
       let queryStr = `DELETE FROM ${this.tableName}`;
       if (this.queries.length > 0) {
