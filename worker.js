@@ -1,3 +1,352 @@
+const DEFAULT_TURSO_URL = "https://produtodevaro-auricleciorocha30-byte.aws-us-east-1.turso.io";
+const DEFAULT_TURSO_TOKEN = "eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCJ9.eyJhIjoicnciLCJpYXQiOjE3NzIxMzYwOTMsImlkIjoiMDE5YzliNzctZGMwMS03MmIwLWFmYWItYWRlOGY0MjM5YTBjIiwicmlkIjoiYTQyYjFmY2EtYjc0YS00MGMwLTk3M2QtODlmNmFlMTBkYzFiIn0.A7LAbG4yZ70-XPczvHXgaVUm2t_rJuTlsMpefd86FVprMb50rPZU5aICZdVvQvXpdnwOiav_nNMRCOOmi2cQDQ";
+const ALLOWED_ADMIN_EMAILS = [
+  "auricleciorocha30@gmail.com",
+  "backup.loja.dev@gmail.com"
+];
+const FIREBASE_WEB_API_KEY = "AIzaSyC0E3-7uEHfW2CifXhknNoFvahfkSkXSbs";
+
+let ecoBillingTableEnsured = false;
+let masterMpCache = null;
+
+function normalizeTursoUrl(rawUrl) {
+  let u = String(rawUrl || "").trim();
+  if (u.startsWith("libsql://")) {
+    u = u.replace(/^libsql:\/\//, "https://");
+  } else if (u && !u.startsWith("http://") && !u.startsWith("https://")) {
+    u = "https://" + u;
+  }
+  return u.replace(/\/$/, "");
+}
+
+function getMainTursoCreds(env) {
+  return {
+    dbUrl: normalizeTursoUrl(env?.TURSO_DATABASE_URL || DEFAULT_TURSO_URL),
+    dbToken: String(env?.TURSO_AUTH_TOKEN || DEFAULT_TURSO_TOKEN).trim(),
+  };
+}
+
+async function queryTurso(dbUrl, dbToken, statements) {
+  const resp = await fetch(dbUrl, {
+    method: "POST",
+    headers: {
+      "Authorization": `Bearer ${dbToken}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      statements: statements.map((s) => ({
+        q: s.q,
+        params: (s.params || []).map((arg) => (typeof arg === "boolean" ? (arg ? 1 : 0) : arg)),
+      })),
+    }),
+  });
+
+  if (!resp.ok) {
+    const text = await resp.text();
+    throw new Error(`Turso HTTP Error ${resp.status}: ${text}`);
+  }
+
+  const json = await resp.json();
+  if (!Array.isArray(json)) {
+    throw new Error("Invalid response format from Turso");
+  }
+
+  return json.map((item) => {
+    if (item?.error) {
+      const msg = typeof item.error === "string" ? item.error : (item.error.message || JSON.stringify(item.error));
+      throw new Error(msg);
+    }
+    const cols = item?.results?.columns;
+    const rows = item?.results?.rows;
+    if (!cols || !rows) return [];
+    return rows.map((r) => {
+      const obj = {};
+      cols.forEach((col, i) => {
+        obj[col] = r[i];
+      });
+      return obj;
+    });
+  });
+}
+
+async function ensureEcoBillingTable(dbUrl, dbToken) {
+  if (ecoBillingTableEnsured) return;
+  await queryTurso(dbUrl, dbToken, [
+    {
+      q: `CREATE TABLE IF NOT EXISTS ecosystem_billing_config (
+        id TEXT PRIMARY KEY,
+        isActive INTEGER DEFAULT 0,
+        accessToken TEXT,
+        publicKey TEXT,
+        webhookSecret TEXT,
+        updatedAt INTEGER
+      )`
+    }
+  ]);
+  ecoBillingTableEnsured = true;
+}
+
+function maskSecret(val) {
+  if (!val) return "";
+  if (val.length <= 10) return "••••••••";
+  return `${val.slice(0, 8)}••••${val.slice(-4)}`;
+}
+
+async function verifyMasterAdmin(request, env) {
+  try {
+    const authHeader = request.headers.get("Authorization") || "";
+    const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+    const apiKey = env?.FIREBASE_API_KEY || FIREBASE_WEB_API_KEY;
+    if (!token || !apiKey) return null;
+
+    const resp = await fetch(
+      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(apiKey)}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ idToken: token }),
+      }
+    );
+    if (!resp.ok) return null;
+    const json = await resp.json();
+    const user = json?.users?.[0];
+    if (!user?.email || !user?.emailVerified) return null;
+    if (!ALLOWED_ADMIN_EMAILS.includes(user.email)) return null;
+    return { email: user.email };
+  } catch {
+    return null;
+  }
+}
+
+async function getMasterMpConfig(dbUrl, dbToken) {
+  if (masterMpCache && Date.now() < masterMpCache.expiresAt) {
+    return masterMpCache.data;
+  }
+  await ensureEcoBillingTable(dbUrl, dbToken);
+  let dbRow = null;
+  try {
+    const [rows] = await queryTurso(dbUrl, dbToken, [
+      {
+        q: "SELECT id, isActive, accessToken, publicKey, webhookSecret FROM ecosystem_billing_config WHERE id = ? LIMIT 1",
+        params: ["master"],
+      },
+    ]);
+    dbRow = rows?.[0] || null;
+  } catch (e) {
+    console.warn("[ECO BILLING] Could not read ecosystem_billing_config:", e);
+  }
+
+  const resolved = {
+    isActive: dbRow ? Boolean(dbRow.isActive) : false,
+    accessToken: String(dbRow?.accessToken || "").trim(),
+    publicKey: String(dbRow?.publicKey || "").trim(),
+    webhookSecret: String(dbRow?.webhookSecret || "").trim(),
+  };
+  masterMpCache = { expiresAt: Date.now() + 30000, data: resolved };
+  return resolved;
+}
+
+function normalizeBillingConfig(billing) {
+  const dueDayNum = Math.min(31, Math.max(1, Math.floor(Number(billing?.dueDay || 10))));
+  const annualDiscount = Math.min(100, Math.max(0, Number(billing?.annualDiscountPercent || 0)));
+  const monthlyFee = Math.max(0, Number(billing?.monthlyFee || 0));
+  const billingCycle = billing?.billingCycle === "ANNUAL" ? "ANNUAL" : "MONTHLY";
+  const paymentMethod =
+    billing?.paymentMethod === "PIX" || billing?.paymentMethod === "LINK_CHECKOUT" || billing?.paymentMethod === "BOTH"
+      ? billing.paymentMethod
+      : "BOTH";
+
+  return {
+    isAutoBillingActive: Boolean(billing?.isAutoBillingActive),
+    paymentMethod,
+    monthlyFee,
+    billingCycle,
+    annualDiscountPercent: annualDiscount,
+    dueDay: dueDayNum,
+    nextDueAt: billing?.nextDueAt ? Number(billing.nextDueAt) : undefined,
+    lastPaidAt: billing?.lastPaidAt ? Number(billing.lastPaidAt) : undefined,
+    lastPaymentId: billing?.lastPaymentId ? String(billing.lastPaymentId) : undefined,
+  };
+}
+
+function calculateBillingCharge(billing) {
+  const norm = normalizeBillingConfig(billing);
+  if (norm.billingCycle === "ANNUAL") {
+    const grossAmount = Number((norm.monthlyFee * 12).toFixed(2));
+    const discountAmount = Number((grossAmount * (norm.annualDiscountPercent / 100)).toFixed(2));
+    const finalAmount = Number(Math.max(0, grossAmount - discountAmount).toFixed(2));
+    return {
+      monthlyFee: norm.monthlyFee,
+      billingCycle: "ANNUAL",
+      annualDiscountPercent: norm.annualDiscountPercent,
+      grossAmount,
+      discountAmount,
+      finalAmount,
+    };
+  }
+  return {
+    monthlyFee: norm.monthlyFee,
+    billingCycle: "MONTHLY",
+    annualDiscountPercent: norm.annualDiscountPercent,
+    grossAmount: norm.monthlyFee,
+    discountAmount: 0,
+    finalAmount: norm.monthlyFee,
+  };
+}
+
+function clampDayInMonth(year, monthIndex, dueDay) {
+  const lastDayOfMonth = new Date(year, monthIndex + 1, 0).getDate();
+  const safeDay = Math.min(Math.max(1, Math.floor(dueDay)), lastDayOfMonth);
+  return new Date(year, monthIndex, safeDay, 23, 59, 59, 999);
+}
+
+function computeNextDueAtAfterPayment(dueDay, billingCycle = "MONTHLY", currentNextDueAt, paidAt = Date.now()) {
+  const anchorMs = currentNextDueAt && currentNextDueAt > paidAt ? currentNextDueAt : paidAt;
+  const anchor = new Date(anchorMs);
+  const monthsToAdd = billingCycle === "ANNUAL" ? 12 : 1;
+
+  let next = clampDayInMonth(anchor.getFullYear(), anchor.getMonth() + monthsToAdd, dueDay);
+  if (next.getTime() <= paidAt) {
+    next = clampDayInMonth(next.getFullYear(), next.getMonth() + monthsToAdd, dueDay);
+  }
+  return next.getTime();
+}
+
+async function verifyAndConfirmEcosystemPayment(dbUrl, dbToken, rawPaymentId, expectedStoreId) {
+  const paymentId = String(rawPaymentId || "").replace(/\D/g, "");
+  if (!paymentId) return { approved: false, status: "invalid_id", message: "ID de pagamento inválido." };
+
+  const mpConfig = await getMasterMpConfig(dbUrl, dbToken);
+  if (!mpConfig.accessToken) {
+    return { approved: false, status: "not_configured", message: "Mercado Pago do ecossistema não configurado." };
+  }
+
+  const mpResp = await fetch(`https://api.mercadopago.com/v1/payments/${encodeURIComponent(paymentId)}`, {
+    headers: { Authorization: `Bearer ${mpConfig.accessToken}` },
+  });
+  if (!mpResp.ok) {
+    return { approved: false, status: "mp_error", message: "Não foi possível consultar o pagamento no Mercado Pago." };
+  }
+  const payment = await mpResp.json();
+
+  if (payment.status !== "approved") {
+    return { approved: false, status: payment.status || "pending", message: "Pagamento ainda não aprovado." };
+  }
+
+  const extRef = String(payment.external_reference || "");
+  if (!extRef.startsWith("eco_")) {
+    return { approved: false, status: "not_ecosystem", message: "Referência de pagamento inválida." };
+  }
+
+  const refStoreId = payment.metadata?.store_id
+    ? String(payment.metadata.store_id)
+    : extRef.replace(/^eco_/, "").split("_")[0];
+
+  if (!refStoreId || (expectedStoreId && refStoreId !== expectedStoreId)) {
+    return { approved: false, status: "store_mismatch", message: "Pagamento não pertence a esta loja." };
+  }
+
+  const [storeRows] = await queryTurso(dbUrl, dbToken, [
+    {
+      q: "SELECT id, slug, name, logoUrl, bannerUrl, address, whatsapp, isActive, createdAt, settings FROM store_profiles WHERE id = ? LIMIT 1",
+      params: [refStoreId],
+    },
+  ]);
+  const storeRow = storeRows?.[0];
+  if (!storeRow) {
+    return { approved: false, status: "store_not_found", message: "Loja não encontrada." };
+  }
+
+  const parsedSettings =
+    typeof storeRow.settings === "string"
+      ? (() => { try { return JSON.parse(storeRow.settings); } catch { return {}; } })()
+      : (storeRow.settings || {});
+
+  const billing = normalizeBillingConfig(parsedSettings.billing);
+  const charge = calculateBillingCharge(billing);
+
+  if (charge.finalAmount > 0 && Number(payment.transaction_amount || 0) + 0.05 < charge.finalAmount) {
+    return { approved: false, status: "amount_mismatch", message: "Valor pago inferior ao valor do plano." };
+  }
+
+  if (billing.lastPaymentId === paymentId) {
+    return {
+      approved: true,
+      alreadyProcessed: true,
+      status: "approved",
+      store: { ...storeRow, isActive: Boolean(storeRow.isActive), settings: parsedSettings },
+    };
+  }
+
+  const now = Date.now();
+  const nextDueAt = computeNextDueAtAfterPayment(billing.dueDay, billing.billingCycle, billing.nextDueAt, now);
+  const updatedSettings = {
+    ...parsedSettings,
+    billing: {
+      ...billing,
+      isAutoBillingActive: true,
+      nextDueAt,
+      lastPaidAt: now,
+      lastPaymentId: paymentId,
+    },
+  };
+
+  await queryTurso(dbUrl, dbToken, [
+    {
+      q: "UPDATE store_profiles SET isActive = 1, settings = ? WHERE id = ?",
+      params: [JSON.stringify(updatedSettings), storeRow.id],
+    },
+  ]);
+
+  const finalStore = { ...storeRow, isActive: true, settings: updatedSettings };
+  return { approved: true, status: "approved", store: finalStore };
+}
+
+async function verifyMpWebhookSignature(secret, signatureHeader, requestId, resourceId) {
+  try {
+    const parts = signatureHeader.split(",");
+    const tsPart = parts.find((p) => p.trim().startsWith("ts="));
+    const v1Part = parts.find((p) => p.trim().startsWith("v1="));
+    if (!tsPart || !v1Part || !requestId) return { ok: true };
+
+    const ts = tsPart.split("=")[1]?.trim();
+    const v1 = v1Part.split("=")[1]?.trim();
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (!ts || Math.abs(nowSec - parseInt(ts, 10)) > 300) {
+      return { ok: false, reason: "Signature expired" };
+    }
+    if (!resourceId || !v1) return { ok: true };
+
+    const manifest = `id:${resourceId};request-id:${requestId};ts:${ts};`;
+    const enc = new TextEncoder();
+    const key = await crypto.subtle.importKey(
+      "raw",
+      enc.encode(secret),
+      { name: "HMAC", hash: "SHA-256" },
+      false,
+      ["sign"]
+    );
+    const sigBuf = await crypto.subtle.sign("HMAC", key, enc.encode(manifest));
+    const sigBytes = new Uint8Array(sigBuf);
+
+    const v1Clean = v1.toLowerCase();
+    if (v1Clean.length !== sigBytes.length * 2 || !/^[0-9a-f]+$/.test(v1Clean)) {
+      return { ok: false, reason: "Invalid signature" };
+    }
+    let diff = 0;
+    for (let i = 0; i < sigBytes.length; i++) {
+      const byteVal = parseInt(v1Clean.slice(i * 2, i * 2 + 2), 16);
+      diff |= sigBytes[i] ^ byteVal;
+    }
+    if (diff !== 0) {
+      return { ok: false, reason: "Invalid signature" };
+    }
+    return { ok: true };
+  } catch {
+    return { ok: false, reason: "Invalid signature" };
+  }
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -9,6 +358,12 @@ export default {
       "Access-Control-Allow-Headers": "Content-Type, Authorization, x-requested-with",
       "Access-Control-Max-Age": "86400",
     };
+
+    const jsonResponse = (data, status = 200) =>
+      new Response(JSON.stringify(data), {
+        status,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
 
     // Handle CORS Preflight
     if (request.method === "OPTIONS") {
@@ -23,7 +378,7 @@ export default {
       return new Response(JSON.stringify({ 
         status: "ok", 
         platform: "Cloudflare Worker",
-        version: "1.0.1"
+        version: "1.0.2"
       }), {
         headers: { ...corsHeaders, "Content-Type": "application/json" }
       });
@@ -107,7 +462,327 @@ export default {
       });
     }
 
+    // =========================
+    // ECOSYSTEM BILLING ROUTES
+    // =========================
+    if (url.pathname === "/api/ecosystem-billing/config" && request.method === "GET") {
+      try {
+        const master = await verifyMasterAdmin(request, env);
+        if (!master) return jsonResponse({ error: "Acesso não autorizado." }, 401);
 
+        const { dbUrl, dbToken } = getMainTursoCreds(env);
+        const cfg = await getMasterMpConfig(dbUrl, dbToken);
+        return jsonResponse({
+          isActive: cfg.isActive,
+          publicKey: cfg.publicKey,
+          hasAccessToken: Boolean(cfg.accessToken),
+          accessTokenPreview: maskSecret(cfg.accessToken),
+          hasWebhookSecret: Boolean(cfg.webhookSecret),
+          webhookSecretPreview: maskSecret(cfg.webhookSecret),
+        });
+      } catch (err) {
+        console.error("[ECO BILLING] Config load error:", err);
+        return jsonResponse({ error: "Erro ao carregar configuração de cobrança." }, 500);
+      }
+    }
+
+    if (url.pathname === "/api/ecosystem-billing/config" && request.method === "POST") {
+      try {
+        const master = await verifyMasterAdmin(request, env);
+        if (!master) return jsonResponse({ error: "Acesso não autorizado." }, 401);
+
+        const body = await request.json().catch(() => ({}));
+        const { isActive, accessToken, publicKey, webhookSecret } = body || {};
+        const { dbUrl, dbToken } = getMainTursoCreds(env);
+        const existing = await getMasterMpConfig(dbUrl, dbToken);
+
+        const nextAccessToken = typeof accessToken === "string" && accessToken.trim()
+          ? accessToken.trim()
+          : existing.accessToken;
+        const nextWebhookSecret = typeof webhookSecret === "string" && webhookSecret.trim()
+          ? webhookSecret.trim()
+          : existing.webhookSecret;
+        const nextPublicKey = typeof publicKey === "string" ? publicKey.trim() : existing.publicKey;
+        const nextIsActive = Boolean(isActive);
+
+        await ensureEcoBillingTable(dbUrl, dbToken);
+        await queryTurso(dbUrl, dbToken, [
+          {
+            q: `INSERT INTO ecosystem_billing_config (id, isActive, accessToken, publicKey, webhookSecret, updatedAt)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                  isActive = excluded.isActive,
+                  accessToken = excluded.accessToken,
+                  publicKey = excluded.publicKey,
+                  webhookSecret = excluded.webhookSecret,
+                  updatedAt = excluded.updatedAt`,
+            params: ["master", nextIsActive ? 1 : 0, nextAccessToken, nextPublicKey, nextWebhookSecret, Date.now()],
+          },
+        ]);
+
+        masterMpCache = null;
+        return jsonResponse({
+          success: true,
+          isActive: nextIsActive,
+          publicKey: nextPublicKey,
+          hasAccessToken: Boolean(nextAccessToken),
+          accessTokenPreview: maskSecret(nextAccessToken),
+          hasWebhookSecret: Boolean(nextWebhookSecret),
+          webhookSecretPreview: maskSecret(nextWebhookSecret),
+        });
+      } catch (err) {
+        console.error("[ECO BILLING] Config save error:", err);
+        return jsonResponse({ error: err?.message || "Erro ao salvar configuração de cobrança." }, 500);
+      }
+    }
+
+    if (url.pathname.startsWith("/api/ecosystem-billing/public-status/") && request.method === "GET") {
+      const storeId = decodeURIComponent(url.pathname.slice("/api/ecosystem-billing/public-status/".length)).trim();
+      if (!storeId || storeId.length > 128) return jsonResponse({ error: "ID inválido." }, 400);
+
+      try {
+        const { dbUrl, dbToken } = getMainTursoCreds(env);
+        const [mpConfig, storeResult] = await Promise.all([
+          getMasterMpConfig(dbUrl, dbToken),
+          queryTurso(dbUrl, dbToken, [
+            { q: "SELECT id, isActive, settings FROM store_profiles WHERE id = ? LIMIT 1", params: [storeId] },
+          ]),
+        ]);
+
+        const store = storeResult?.[0]?.[0];
+        if (!store) return jsonResponse({ error: "Loja não encontrada." }, 404);
+
+        const parsedSettings =
+          typeof store.settings === "string"
+            ? (() => { try { return JSON.parse(store.settings); } catch { return {}; } })()
+            : (store.settings || {});
+
+        return jsonResponse({
+          storeId,
+          isActive: Boolean(store.isActive),
+          isMasterPaymentConfigured: Boolean(mpConfig.isActive && mpConfig.accessToken),
+          billing: normalizeBillingConfig(parsedSettings.billing),
+        });
+      } catch (err) {
+        console.error("[ECO BILLING] public-status error:", err);
+        return jsonResponse({ error: "Erro ao consultar status da assinatura." }, 500);
+      }
+    }
+
+    if (url.pathname === "/api/ecosystem-billing/create-pix" && request.method === "POST") {
+      try {
+        const body = await request.json().catch(() => ({}));
+        const storeId = String(body?.storeId || "").trim();
+        if (!storeId || storeId.length > 128) return jsonResponse({ error: "Loja não identificada." }, 400);
+
+        const { dbUrl, dbToken } = getMainTursoCreds(env);
+        const mpConfig = await getMasterMpConfig(dbUrl, dbToken);
+        if (!mpConfig.isActive || !mpConfig.accessToken) {
+          return jsonResponse({ error: "Automação de pagamento Mercado Pago não está ativa no painel Master." }, 400);
+        }
+
+        const [storeRows] = await queryTurso(dbUrl, dbToken, [
+          { q: "SELECT id, slug, name, settings FROM store_profiles WHERE id = ? LIMIT 1", params: [storeId] },
+        ]);
+        const store = storeRows?.[0];
+        if (!store) return jsonResponse({ error: "Loja não encontrada." }, 404);
+
+        const parsedSettings =
+          typeof store.settings === "string"
+            ? (() => { try { return JSON.parse(store.settings); } catch { return {}; } })()
+            : (store.settings || {});
+        const billing = normalizeBillingConfig(parsedSettings.billing);
+        const charge = calculateBillingCharge(billing);
+
+        if (charge.finalAmount <= 0) {
+          return jsonResponse({ error: "Valor da mensalidade não configurado para esta loja." }, 400);
+        }
+
+        const notificationUrl = !url.host.includes("localhost")
+          ? `${url.origin}/api/webhooks/ecosystem-mercadopago`
+          : undefined;
+
+        const payload = {
+          transaction_amount: Number(charge.finalAmount.toFixed(2)),
+          description: `Assinatura ${billing.billingCycle === "ANNUAL" ? "Anual" : "Mensal"} - ${store.name}`,
+          payment_method_id: "pix",
+          external_reference: `eco_${store.id}_${billing.billingCycle}_${Date.now()}`,
+          notification_url: notificationUrl,
+          metadata: {
+            type: "ecosystem_subscription",
+            store_id: store.id,
+            cycle: billing.billingCycle,
+          },
+          payer: {
+            email: `cobranca+${store.slug || store.id}@devaro.app`,
+            first_name: String(store.name || "Lojista").slice(0, 60),
+          },
+        };
+
+        const resp = await fetch("https://api.mercadopago.com/v1/payments", {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${mpConfig.accessToken}`,
+            "X-Idempotency-Key": `eco-pix-${store.id}-${Math.floor(Date.now() / 15000)}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(payload),
+        });
+
+        const data = await resp.json();
+        if (!resp.ok) {
+          console.error("[ECO BILLING] Create Pix Error:", data);
+          return jsonResponse({ error: data?.message || "Erro ao gerar PIX no Mercado Pago." }, 400);
+        }
+
+        return jsonResponse({
+          id: data.id,
+          qr_code: data.point_of_interaction?.transaction_data?.qr_code,
+          qr_code_base64: data.point_of_interaction?.transaction_data?.qr_code_base64,
+          amount: charge.finalAmount,
+        });
+      } catch (err) {
+        console.error("[ECO BILLING] create-pix error:", err);
+        return jsonResponse({ error: "Erro interno ao gerar PIX da assinatura." }, 500);
+      }
+    }
+
+    if (url.pathname === "/api/ecosystem-billing/create-preference" && request.method === "POST") {
+      try {
+        const body = await request.json().catch(() => ({}));
+        const storeId = String(body?.storeId || "").trim();
+        const rawOrigin = typeof body?.returnOrigin === "string" ? body.returnOrigin : "";
+        if (!storeId || storeId.length > 128) return jsonResponse({ error: "Loja não identificada." }, 400);
+
+        const { dbUrl, dbToken } = getMainTursoCreds(env);
+        const mpConfig = await getMasterMpConfig(dbUrl, dbToken);
+        if (!mpConfig.isActive || !mpConfig.accessToken) {
+          return jsonResponse({ error: "Automação de pagamento Mercado Pago não está ativa no painel Master." }, 400);
+        }
+
+        const [storeRows] = await queryTurso(dbUrl, dbToken, [
+          { q: "SELECT id, slug, name, settings FROM store_profiles WHERE id = ? LIMIT 1", params: [storeId] },
+        ]);
+        const store = storeRows?.[0];
+        if (!store) return jsonResponse({ error: "Loja não encontrada." }, 404);
+
+        const parsedSettings =
+          typeof store.settings === "string"
+            ? (() => { try { return JSON.parse(store.settings); } catch { return {}; } })()
+            : (store.settings || {});
+        const billing = normalizeBillingConfig(parsedSettings.billing);
+        const charge = calculateBillingCharge(billing);
+
+        if (charge.finalAmount <= 0) {
+          return jsonResponse({ error: "Valor da mensalidade não configurado para esta loja." }, 400);
+        }
+
+        let safeOrigin = url.origin;
+        if (rawOrigin) {
+          try {
+            const u = new URL(rawOrigin);
+            if ((u.protocol === "https:" || u.protocol === "http:") && u.host === url.host) {
+              safeOrigin = u.origin;
+            }
+          } catch {}
+        }
+
+        const slugQuery = store.slug ? `loja=${encodeURIComponent(store.slug)}&` : "";
+        const notificationUrl = !url.host.includes("localhost")
+          ? `${url.origin}/api/webhooks/ecosystem-mercadopago`
+          : undefined;
+
+        const prefPayload = {
+          items: [
+            {
+              id: `eco_plan_${store.id}`,
+              title: `Assinatura ${billing.billingCycle === "ANNUAL" ? "Anual" : "Mensal"} - ${store.name}`,
+              quantity: 1,
+              unit_price: charge.finalAmount,
+              currency_id: "BRL",
+            },
+          ],
+          external_reference: `eco_${store.id}_${billing.billingCycle}_${Date.now()}`,
+          notification_url: notificationUrl,
+          metadata: {
+            type: "ecosystem_subscription",
+            store_id: store.id,
+            cycle: billing.billingCycle,
+          },
+          back_urls: {
+            success: `${safeOrigin}/?${slugQuery}billing_payment=success`,
+            failure: `${safeOrigin}/?${slugQuery}billing_payment=failure`,
+            pending: `${safeOrigin}/?${slugQuery}billing_payment=pending`,
+          },
+          auto_return: "approved",
+        };
+
+        const resp = await fetch("https://api.mercadopago.com/checkout/preferences", {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${mpConfig.accessToken}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(prefPayload),
+        });
+
+        const result = await resp.json();
+        if (!resp.ok) {
+          console.error("[ECO BILLING] create-preference MP error:", result);
+          return jsonResponse({ error: result?.message || "Erro ao gerar link de pagamento Mercado Pago." }, 500);
+        }
+
+        return jsonResponse({
+          id: result.id,
+          init_point: result.init_point,
+          amount: charge.finalAmount,
+        });
+      } catch (err) {
+        console.error("[ECO BILLING] create-preference error:", err);
+        return jsonResponse({ error: "Erro ao gerar link de pagamento Mercado Pago." }, 500);
+      }
+    }
+
+    if (url.pathname.startsWith("/api/ecosystem-billing/verify-payment/") && request.method === "GET") {
+      const paymentId = decodeURIComponent(url.pathname.slice("/api/ecosystem-billing/verify-payment/".length)).trim();
+      const storeId = (url.searchParams.get("storeId") || "").trim() || undefined;
+      try {
+        const { dbUrl, dbToken } = getMainTursoCreds(env);
+        const outcome = await verifyAndConfirmEcosystemPayment(dbUrl, dbToken, paymentId, storeId);
+        return jsonResponse(outcome);
+      } catch (err) {
+        console.error("[ECO BILLING] verify-payment error:", err);
+        return jsonResponse({ approved: false, message: "Erro ao verificar pagamento." }, 500);
+      }
+    }
+
+    if (url.pathname === "/api/webhooks/ecosystem-mercadopago" && request.method === "POST") {
+      try {
+        const signatureHeader = request.headers.get("x-signature") || "";
+        const requestId = request.headers.get("x-request-id") || "";
+        const body = await request.json().catch(() => ({}));
+        const { dbUrl, dbToken } = getMainTursoCreds(env);
+        const mpConfig = await getMasterMpConfig(dbUrl, dbToken);
+
+        const dataId = body?.data?.id || body?.id || url.searchParams.get("data.id") || url.searchParams.get("id");
+        if (mpConfig.webhookSecret && signatureHeader) {
+          const check = await verifyMpWebhookSignature(mpConfig.webhookSecret, signatureHeader, requestId, dataId);
+          if (!check.ok) {
+            return new Response(check.reason || "Invalid signature", { status: 403, headers: corsHeaders });
+          }
+        }
+
+        const action = body?.action || body?.topic || url.searchParams.get("topic");
+        if (dataId && (action === "payment.created" || action === "payment.updated" || action === "payment" || body?.type === "payment")) {
+          await verifyAndConfirmEcosystemPayment(dbUrl, dbToken, String(dataId));
+        }
+
+        return jsonResponse({ status: "success" });
+      } catch (error) {
+        console.error("[ECO MP WEBHOOK] Unexpected error:", error);
+        return jsonResponse({ error: "Internal server error" }, 500);
+      }
+    }
 
     // MERCADO PAGO WEBHOOK (Notifications)
     if (url.pathname === "/api/webhooks/mercadopago" && request.method === "POST") {

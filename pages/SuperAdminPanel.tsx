@@ -362,24 +362,39 @@ export default function SuperAdminPanel() {
       }
 
       const token = await firebaseUser?.getIdToken();
-      if (token) {
-        const resp = await fetch('/api/ecosystem-billing/config', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`
-          },
-          body: JSON.stringify({
-            isActive: masterMpConfig.isActive,
-            accessToken: masterMpConfig.accessToken,
-            publicKey: masterMpConfig.publicKey,
-            webhookSecret: masterMpConfig.webhookSecret
-          })
+      if (!token) {
+        throw new Error('Sessão do administrador expirada. Faça login novamente para salvar o Mercado Pago.');
+      }
+
+      const resp = await fetch('/api/ecosystem-billing/config', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`
+        },
+        body: JSON.stringify({
+          isActive: masterMpConfig.isActive,
+          accessToken: masterMpConfig.accessToken,
+          publicKey: masterMpConfig.publicKey,
+          webhookSecret: masterMpConfig.webhookSecret
+        })
+      });
+      if (!resp.ok) {
+        const errData = await resp.json().catch(() => ({}));
+        throw new Error(errData.error || `Falha ao salvar configuração Mercado Pago (HTTP ${resp.status}).`);
+      }
+
+      const savedCfg = await resp.json().catch(() => null);
+      if (savedCfg) {
+        setMasterMpConfig({
+          isActive: Boolean(savedCfg.isActive),
+          accessToken: '',
+          publicKey: savedCfg.publicKey || '',
+          webhookSecret: '',
+          hasAccessToken: Boolean(savedCfg.hasAccessToken),
+          accessTokenPreview: savedCfg.accessTokenPreview || '',
+          hasWebhookSecret: Boolean(savedCfg.hasWebhookSecret)
         });
-        if (!resp.ok) {
-          const errData = await resp.json().catch(() => ({}));
-          throw new Error(errData.error || 'Falha ao salvar configuração Mercado Pago.');
-        }
       }
 
       if (dbChanged) {
