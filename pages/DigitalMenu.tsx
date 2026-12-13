@@ -142,6 +142,13 @@ const DigitalMenu: React.FC<Props> = ({ storeId, products, categories: externalC
   const [trackedOrders, setTrackedOrders] = useState<Order[]>([]);
   const [isTrackingLoading, setIsTrackingLoading] = useState(false);
 
+  const formatLocalDateYmd = (d: Date) => {
+    const yyyy = d.getFullYear();
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const dd = String(d.getDate()).padStart(2, '0');
+    return `${yyyy}-${mm}-${dd}`;
+  };
+
   const getAvailableDaysForScheduling = () => {
     const days = [];
     const weekdayNames = ['Domingo', 'Segunda-feira', 'Terça-feira', 'Quarta-feira', 'Quinta-feira', 'Sexta-feira', 'Sábado'];
@@ -155,7 +162,7 @@ const DigitalMenu: React.FC<Props> = ({ storeId, products, categories: externalC
       const isOpenOnThisDay = dayConfig ? dayConfig.isOpen : true;
       
       if (isOpenOnThisDay) {
-        const dateStr = d.toISOString().split('T')[0];
+        const dateStr = formatLocalDateYmd(d);
         const formattedDate = d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
         days.push({
           dateStr,
@@ -172,7 +179,7 @@ const DigitalMenu: React.FC<Props> = ({ storeId, products, categories: externalC
         const d = new Date();
         d.setDate(d.getDate() + i);
         const dayOfWeek = d.getDay();
-        const dateStr = d.toISOString().split('T')[0];
+        const dateStr = formatLocalDateYmd(d);
         const formattedDate = d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
         days.push({
           dateStr,
@@ -376,11 +383,47 @@ const DigitalMenu: React.FC<Props> = ({ storeId, products, categories: externalC
   const [viewAsCustomer, setViewAsCustomer] = useState(false);
   const isWaitstaff = rawIsWaitstaff && !viewAsCustomer;
 
-  const isStoreClosed = settings.isStoreOpen === false && !isWaitstaff;
+  const [storeClockTick, setStoreClockTick] = useState(() => Date.now());
+  useEffect(() => {
+    if (!settings.shiftAutomation) return;
+    const interval = setInterval(() => {
+      if (!document.hidden) setStoreClockTick(Date.now());
+    }, 30000);
+    return () => clearInterval(interval);
+  }, [settings.shiftAutomation]);
+
+  const isStoreOpenNow = useMemo(() => {
+    if (settings.shiftAutomation && settings.operatingHours) {
+      const now = new Date(storeClockTick);
+      const dayConfig = (settings.operatingHours as any)[now.getDay()];
+      if (!dayConfig || !dayConfig.isOpen) return false;
+      const [openH, openM] = (dayConfig.openTime || '08:00').split(':').map(Number);
+      const [closeH, closeM] = (dayConfig.closeTime || '18:00').split(':').map(Number);
+      const nowMins = now.getHours() * 60 + now.getMinutes();
+      const openMins = openH * 60 + openM;
+      const closeMins = closeH * 60 + closeM;
+      if (closeMins < openMins) {
+        return nowMins >= openMins || nowMins <= closeMins;
+      }
+      return nowMins >= openMins && nowMins <= closeMins;
+    }
+    return settings.isStoreOpen !== false;
+  }, [settings.shiftAutomation, settings.operatingHours, settings.isStoreOpen, storeClockTick]);
+
+  const isStoreClosed = !isStoreOpenNow && !isWaitstaff;
+  const canScheduleWhenClosed = Boolean(settings.allowSchedulingWhenClosed);
+  const isOrderingBlockedByClosed = isStoreClosed && !canScheduleWhenClosed;
+  const requiresScheduling = isStoreClosed && canScheduleWhenClosed;
+
+  useEffect(() => {
+    if (requiresScheduling && !isSchedulingMode) {
+      setIsSchedulingMode(true);
+    }
+  }, [requiresScheduling, isSchedulingMode]);
 
   const nextOpeningTime = useMemo(() => {
     if (!settings.operatingHours || !settings.shiftAutomation) return null;
-    const now = new Date();
+    const now = new Date(storeClockTick);
     const currentDay = now.getDay();
     const nowMins = now.getHours() * 60 + now.getMinutes();
     const dayNames = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
@@ -404,7 +447,7 @@ const DigitalMenu: React.FC<Props> = ({ storeId, products, categories: externalC
         }
     }
     return null;
-  }, [settings.operatingHours, settings.shiftAutomation, isStoreClosed]);
+  }, [settings.operatingHours, settings.shiftAutomation, isStoreClosed, storeClockTick]);
 
   const [hasSelectedMode, setHasSelectedMode] = useState(() => {
     if (urlType && ['BALCAO', 'ENTREGA', 'MESA', 'COMANDA'].includes(urlType)) return true;
@@ -1386,6 +1429,10 @@ const DigitalMenu: React.FC<Props> = ({ storeId, products, categories: externalC
 
   const handleAddToCart = (product: Product, complementsToAdd?: CartComplementItem[], quantityToAdd: number = 1) => {
     if (!product.isActive) return;
+    if (isOrderingBlockedByClosed) {
+      showAlert("A loja está fechada no momento e não está aceitando pedidos.");
+      return;
+    }
     if (product.stock != null && product.stock <= 0) {
       showAlert("Produto sem estoque!");
       return;
@@ -1617,7 +1664,13 @@ const DigitalMenu: React.FC<Props> = ({ storeId, products, categories: externalC
   const handleCheckout = async () => {
     if (cart.length === 0 || isSending || isSubmittingOrderRef.current) return;
 
-    if (isSchedulingMode) {
+    if (isOrderingBlockedByClosed) {
+      showAlert('A loja está fechada no momento e não está aceitando pedidos.');
+      return;
+    }
+
+    const effectiveScheduling = isSchedulingMode || requiresScheduling;
+    if (effectiveScheduling) {
       if (!selectedScheduledDate) {
         showAlert('Selecione o dia para o agendamento.');
         return;
@@ -1631,17 +1684,29 @@ const DigitalMenu: React.FC<Props> = ({ storeId, products, categories: externalC
       if (chosenDayObj) {
         const dayOfWeek = chosenDayObj.dayOfWeek;
         const dayConfig = settings.operatingHours?.[dayOfWeek];
+        const [hours, minutes] = selectedScheduledTime.split(':').map(Number);
+        const selectedMin = hours * 60 + minutes;
+
+        const now = new Date();
+        if (chosenDayObj.dateStr === formatLocalDateYmd(now)) {
+          const nowMins = now.getHours() * 60 + now.getMinutes();
+          if (selectedMin <= nowMins) {
+            showAlert('Escolha um horário futuro para o agendamento de hoje.');
+            return;
+          }
+        }
         
         if (dayConfig && dayConfig.isOpen) {
-          const [hours, minutes] = selectedScheduledTime.split(':').map(Number);
           const [openHours, openMinutes] = dayConfig.openTime.split(':').map(Number);
           const [closeHours, closeMinutes] = dayConfig.closeTime.split(':').map(Number);
           
-          const selectedMin = hours * 60 + minutes;
           const openMin = openHours * 60 + openMinutes;
           const closeMin = closeHours * 60 + closeMinutes;
+          const isValidRange = closeMin < openMin
+            ? (selectedMin >= openMin || selectedMin <= closeMin)
+            : (selectedMin >= openMin && selectedMin <= closeMin);
           
-          if (selectedMin < openMin || selectedMin > closeMin) {
+          if (!isValidRange) {
             showAlert(`O horário selecionado está fora do funcionamento da loja para este dia (${dayConfig.openTime} às ${dayConfig.closeTime}).`);
             return;
           }
@@ -1935,7 +2000,7 @@ const DigitalMenu: React.FC<Props> = ({ storeId, products, categories: externalC
               cardFee: cardFeeAmount > 0 ? cardFeeAmount : undefined,
               installments: payment === 'CARTAO' ? creditInstallments : 1,
               stockDeducted: true,
-              scheduledTime: isSchedulingMode && selectedScheduledDate && selectedScheduledTime 
+              scheduledTime: (isSchedulingMode || requiresScheduling) && selectedScheduledDate && selectedScheduledTime 
                 ? `${selectedScheduledDate.split('-').reverse().join('/')} às ${selectedScheduledTime}` 
                 : undefined
             };
@@ -2561,6 +2626,23 @@ const DigitalMenu: React.FC<Props> = ({ storeId, products, categories: externalC
 
           {/* Body Container */}
           <div className="max-w-2xl mx-auto px-4 pb-32 w-full">
+            {isStoreClosed && (
+              <div className={`mb-3 p-3.5 rounded-2xl border flex items-center justify-between gap-3 ${requiresScheduling ? 'bg-indigo-50 border-indigo-200 text-indigo-900' : 'bg-red-50 border-red-200 text-red-900'}`}>
+                <div className="flex items-center gap-2.5 min-w-0">
+                  {requiresScheduling ? <Calendar size={18} className="text-indigo-600 shrink-0" /> : <Power size={18} className="text-red-600 shrink-0" />}
+                  <div className="text-left min-w-0">
+                    <p className="text-xs font-black uppercase tracking-wide">
+                      {requiresScheduling ? 'Loja fechada • Somente Agendamento' : 'Loja fechada no momento'}
+                    </p>
+                    <p className="text-[11px] opacity-80 leading-snug">
+                      {requiresScheduling
+                        ? 'Monte sua sacola normalmente e escolha o dia e horário desejados ao finalizar.'
+                        : `Não estamos aceitando pedidos agora.${nextOpeningTime ? ` Abrimos ${nextOpeningTime}.` : ''}`}
+                    </p>
+                  </div>
+                </div>
+              </div>
+            )}
             {/* ACTION CARD: CALCULAR TAXA E TEMPO DE ENTREGA */}
             <div 
               onClick={() => setShowDeliveryCalcModal(true)} 
@@ -2662,563 +2744,229 @@ const DigitalMenu: React.FC<Props> = ({ storeId, products, categories: externalC
                 </div>
 
                 {/* PRODUCT LISTINGS */}
-                {searchTerm || activeCategory !== 'Todos' ? (
-                  <div className="space-y-3">
-                    <h2 className="text-xs font-black text-slate-500 uppercase tracking-widest px-1">
-                      {searchTerm ? `Resultados para "${searchTerm}"` : activeCategory.toUpperCase()}
-                    </h2>
-                    {filteredProducts.length === 0 ? (
-                      <div className="py-12 text-center bg-white rounded-2xl border border-slate-200 p-6">
-                        <Package size={36} className="text-slate-300 mx-auto mb-2" />
-                        <p className="text-xs font-bold text-slate-600">Nenhum produto encontrado</p>
-                      </div>
-                    ) : (
-                      filteredProducts.map(product => {
-                        const promoPrice = getPromotionalPrice(product);
-                        const discountPct = getPromotionalDiscountPercentage(product) || (product.discountPercentage || 0);
-                        const isOutOfStock = product.stock != null && product.stock <= 0;
-                        return (
-                          <div 
-                            key={product.id}
-                            onClick={() => { if (!isOutOfStock) handleAddToCart(product); }}
-                            className={`p-3.5 sm:p-4 bg-white rounded-2xl border border-slate-200/90 shadow-xs hover:shadow-md transition-all flex gap-3 text-left group ${
-                              isOutOfStock ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer active:scale-[0.99]'
-                            }`}
-                          >
-                            <div className="flex-1 min-w-0 flex flex-col justify-between">
-                              <div>
-                                <div className="flex items-center gap-1.5 flex-wrap mb-1">
-                                  {(product.isFeatured || (product.featuredDays && product.featuredDays.length > 0) || (product.featuredDay !== undefined && product.featuredDay !== null && product.featuredDay !== -1)) && (
-                                    <span className="bg-amber-100 text-amber-900 text-[9px] font-black uppercase px-2 py-0.5 rounded-md inline-flex items-center gap-1">
-                                      <Sparkles size={9} className="text-amber-600 fill-amber-500" /> DESTAQUE
-                                    </span>
-                                  )}
-                                  {product.isHighlight && (
-                                    <span className="bg-pink-100 text-pink-700 text-[9px] font-black uppercase px-2 py-0.5 rounded-md">
-                                      EDIÇÃO LIMITADA
-                                    </span>
-                                  )}
-                                  {settings?.isCashbackActive && (!settings.cashbackScope || settings.cashbackScope === 'all' || (settings.cashbackScope === 'selected' && settings.cashbackProductIds?.includes(product.id))) && (
-                                    <span className="bg-green-100 text-green-700 text-[9px] font-black px-1.5 py-0.5 rounded-md flex items-center gap-0.5">
-                                      <DollarSign size={9} /> Cashback
-                                    </span>
-                                  )}
-                                  {((product.minOrderQuantity || product.units || 0) > 1) && (
-                                    <span className="bg-indigo-50 text-indigo-700 text-[9px] font-black px-1.5 py-0.5 rounded-md">
-                                      Mín. {product.minOrderQuantity || product.units} un.
-                                    </span>
-                                  )}
-                                </div>
-                                <h3 className="font-bold text-sm sm:text-base text-slate-800 leading-snug group-hover:text-primary transition-colors line-clamp-2">
-                                  {product.name}
-                                </h3>
-                                {product.description && (
-                                  <p className="text-[11px] sm:text-xs text-slate-500 line-clamp-2 mt-1 leading-relaxed">
-                                    {product.description}
-                                  </p>
-                                )}
-                              </div>
-                              <div className="mt-3 flex items-baseline justify-between gap-2 flex-wrap">
-                                <div className="flex items-baseline gap-2 flex-wrap">
-                                  {promoPrice !== null ? (
-                                    <>
-                                      <span className="font-extrabold text-base text-emerald-600">
-                                        R$ {promoPrice.toFixed(2)}{product.isByWeight ? '/kg' : ''}
-                                      </span>
-                                      <span className="text-[11px] text-slate-400 line-through">
-                                        R$ {product.price.toFixed(2)}
-                                      </span>
-                                      {discountPct > 0 && (
-                                        <span className="bg-emerald-100 text-emerald-700 text-[10px] font-black px-1.5 py-0.5 rounded-md">
-                                          -{discountPct}%
-                                        </span>
-                                      )}
-                                    </>
-                                  ) : product.price > 0 ? (
-                                    <span className="font-extrabold text-base text-emerald-600">
-                                      R$ {product.price.toFixed(2)}{product.isByWeight ? '/kg' : ''}
-                                    </span>
-                                  ) : (
-                                    <span className="font-bold text-xs text-slate-500">Sob consulta</span>
-                                  )}
-                                </div>
-                                {isOutOfStock && (
-                                  <span className="text-[10px] font-black uppercase text-red-600 bg-red-50 px-2 py-0.5 rounded-md">
-                                    Esgotado
-                                  </span>
-                                )}
-                              </div>
-                            </div>
-                            <div 
-                              onClick={(e) => {
-                                if (product.imageUrl) {
-                                  e.stopPropagation();
-                                  handleExpandProductImages(product, 0);
-                                }
-                              }}
-                              className={`w-24 h-24 sm:w-28 sm:h-28 rounded-2xl overflow-hidden shrink-0 bg-slate-100 border border-slate-100 relative self-center group/img ${
-                                product.imageUrl ? 'cursor-zoom-in' : ''
-                              }`}
-                              title={product.imageUrl ? "Clique para ampliar a foto" : undefined}
-                            >
-                              {product.imageUrl ? (
-                                <>
-                                  <img src={product.imageUrl} alt={product.name} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" loading="lazy" />
-                                  <div className="absolute inset-0 bg-black/25 opacity-0 group-hover/img:opacity-100 transition-opacity flex items-center justify-center pointer-events-none">
-                                    <Maximize2 size={20} className="text-white drop-shadow-md" />
-                                  </div>
-                                </>
-                              ) : (
-                                <div className="w-full h-full flex items-center justify-center text-slate-300"><Package size={28} /></div>
+                {(() => {
+                  const renderExternalProductCard = (
+                    product: Product,
+                    opts?: { forceFeaturedBadge?: boolean; forceLimitedBadge?: boolean }
+                  ) => {
+                    const promoPrice = getPromotionalPrice(product);
+                    const discountPct = getPromotionalDiscountPercentage(product) || (product.discountPercentage || (opts?.forceLimitedBadge ? 10 : 0));
+                    const isOutOfStock = product.stock != null && product.stock <= 0;
+                    const canAdd = !isOutOfStock && !isOrderingBlockedByClosed;
+                    const inCartQty = cart.reduce((sum, item) => (item.originalProductId || item.productId) === product.id ? sum + item.quantity : sum, 0);
+                    const showFeaturedBadge = Boolean(
+                      opts?.forceFeaturedBadge ||
+                      product.isFeatured ||
+                      (product.featuredDays && product.featuredDays.length > 0) ||
+                      (product.featuredDay !== undefined && product.featuredDay !== null && product.featuredDay !== -1)
+                    );
+                    const showLimitedBadge = Boolean(opts?.forceLimitedBadge || product.isHighlight);
+
+                    return (
+                      <div
+                        key={product.id}
+                        onClick={() => { if (canAdd) handleAddToCart(product); }}
+                        className={`p-3.5 sm:p-4 bg-white rounded-2xl border border-slate-200/90 shadow-xs hover:shadow-md transition-all flex gap-3 text-left group ${
+                          isOutOfStock ? 'opacity-60 cursor-not-allowed' : canAdd ? 'cursor-pointer active:scale-[0.99]' : 'opacity-90 cursor-default'
+                        }`}
+                      >
+                        <div className="flex-1 min-w-0 flex flex-col justify-between">
+                          <div>
+                            <div className="flex items-center gap-1.5 flex-wrap mb-1">
+                              {showFeaturedBadge && (
+                                <span className="bg-amber-100 text-amber-900 text-[9px] font-black uppercase px-2 py-0.5 rounded-md inline-flex items-center gap-1">
+                                  <Sparkles size={9} className="text-amber-600 fill-amber-500" /> DESTAQUE
+                                </span>
+                              )}
+                              {showLimitedBadge && (
+                                <span className="bg-pink-100 text-pink-700 text-[9px] font-black uppercase px-2 py-0.5 rounded-md">
+                                  EDIÇÃO LIMITADA
+                                </span>
+                              )}
+                              {settings?.isCashbackActive && (!settings.cashbackScope || settings.cashbackScope === 'all' || (settings.cashbackScope === 'selected' && settings.cashbackProductIds?.includes(product.id))) && (
+                                <span className="bg-green-100 text-green-700 text-[9px] font-black px-1.5 py-0.5 rounded-md flex items-center gap-0.5">
+                                  <DollarSign size={9} /> Cashback
+                                </span>
+                              )}
+                              {((product.minOrderQuantity || product.units || 0) > 1) && (
+                                <span className="bg-indigo-50 text-indigo-700 text-[9px] font-black px-1.5 py-0.5 rounded-md">
+                                  Mín. {product.minOrderQuantity || product.units} un.
+                                </span>
                               )}
                             </div>
+                            <h3 className="font-bold text-sm sm:text-base text-slate-800 leading-snug group-hover:text-primary transition-colors line-clamp-2">
+                              {product.name}
+                            </h3>
+                            {product.description && (
+                              <p className="text-[11px] sm:text-xs text-slate-500 line-clamp-2 mt-1 leading-relaxed">
+                                {product.description}
+                              </p>
+                            )}
                           </div>
-                        );
-                      })
-                    )}
-                  </div>
-                ) : (
-                  <div className="space-y-8">
-                    {/* DESTAQUES & MAIS PEDIDOS */}
-                    {featuredProducts.length > 0 && (
-                      <div className="space-y-3">
-                        <div className="flex items-center justify-between px-1">
-                          <h2 className="text-xs font-black text-slate-800 uppercase tracking-widest flex items-center gap-1.5">
-                            <Sparkles size={14} className="text-amber-500 fill-amber-400" /> DESTAQUES
-                          </h2>
-                          <span className="text-[10px] font-bold text-amber-800 bg-amber-50 px-2.5 py-0.5 rounded-full border border-amber-200/80">
-                            Mais pedidos & Recomendações
-                          </span>
-                        </div>
-                        <div className="space-y-3">
-                          {featuredProducts.map(product => {
-                            const promoPrice = getPromotionalPrice(product);
-                            const discountPct = getPromotionalDiscountPercentage(product) || (product.discountPercentage || 0);
-                            const isOutOfStock = product.stock != null && product.stock <= 0;
-                            return (
-                              <div 
-                                key={product.id}
-                                onClick={() => { if (!isOutOfStock) handleAddToCart(product); }}
-                                className={`p-3.5 sm:p-4 bg-white rounded-2xl border border-slate-200/90 shadow-xs hover:shadow-md transition-all flex gap-3 text-left group ${
-                                  isOutOfStock ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer active:scale-[0.99]'
-                                }`}
-                              >
-                                <div className="flex-1 min-w-0 flex flex-col justify-between">
-                                  <div>
-                                    <span className="bg-amber-100 text-amber-900 text-[9px] font-black uppercase px-2 py-0.5 rounded-md inline-flex items-center gap-1 mb-1.5">
-                                      <Sparkles size={10} className="text-amber-600 fill-amber-500" /> DESTAQUE
+                          <div className="mt-3 flex items-center justify-between gap-2 flex-wrap">
+                            <div className="flex items-baseline gap-2 flex-wrap">
+                              {promoPrice !== null ? (
+                                <>
+                                  <span className="font-extrabold text-base text-emerald-600">
+                                    R$ {promoPrice.toFixed(2)}{product.isByWeight ? '/kg' : ''}
+                                  </span>
+                                  <span className="text-[11px] text-slate-400 line-through">
+                                    R$ {product.price.toFixed(2)}
+                                  </span>
+                                  {discountPct > 0 && (
+                                    <span className="bg-emerald-100 text-emerald-700 text-[10px] font-black px-1.5 py-0.5 rounded-md">
+                                      -{discountPct}%
                                     </span>
-                                    <h3 className="font-bold text-sm sm:text-base text-slate-800 leading-snug group-hover:text-primary transition-colors line-clamp-2">
-                                      {product.name}
-                                    </h3>
-                                    {product.description && (
-                                      <p className="text-[11px] sm:text-xs text-slate-500 line-clamp-2 mt-1 leading-relaxed">
-                                        {product.description}
-                                      </p>
-                                    )}
-                                  </div>
-                                  <div className="mt-3 flex items-baseline justify-between gap-2 flex-wrap">
-                                    <div className="flex items-baseline gap-2 flex-wrap">
-                                      {promoPrice !== null ? (
-                                        <>
-                                          <span className="font-extrabold text-base text-emerald-600">
-                                            R$ {promoPrice.toFixed(2)}
-                                          </span>
-                                          <span className="text-[11px] text-slate-400 line-through">
-                                            R$ {product.price.toFixed(2)}
-                                          </span>
-                                          {discountPct > 0 && (
-                                            <span className="bg-emerald-100 text-emerald-700 text-[10px] font-black px-1.5 py-0.5 rounded-md">
-                                              -{discountPct}%
-                                            </span>
-                                          )}
-                                        </>
-                                      ) : (
-                                        <span className="font-extrabold text-base text-emerald-600">
-                                          R$ {product.price.toFixed(2)}
-                                        </span>
-                                      )}
-                                    </div>
-                                    {isOutOfStock && (
-                                      <span className="text-[10px] font-black uppercase text-red-600 bg-red-50 px-2 py-0.5 rounded-md">
-                                        Esgotado
-                                      </span>
-                                    )}
-                                  </div>
-                                </div>
-                                <div 
-                                  onClick={(e) => {
-                                    if (product.imageUrl) {
-                                      e.stopPropagation();
-                                      handleExpandProductImages(product, 0);
-                                    }
-                                  }}
-                                  className={`w-24 h-24 sm:w-28 sm:h-28 rounded-2xl overflow-hidden shrink-0 bg-slate-100 border border-slate-100 relative self-center group/img ${
-                                    product.imageUrl ? 'cursor-zoom-in' : ''
-                                  }`}
-                                  title={product.imageUrl ? "Clique para ampliar a foto" : undefined}
-                                >
-                                  {product.imageUrl ? (
-                                    <>
-                                      <img src={product.imageUrl} alt={product.name} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" loading="lazy" />
-                                      <div className="absolute inset-0 bg-black/25 opacity-0 group-hover/img:opacity-100 transition-opacity flex items-center justify-center pointer-events-none">
-                                        <Maximize2 size={20} className="text-white drop-shadow-md" />
-                                      </div>
-                                    </>
-                                  ) : (
-                                    <div className="w-full h-full flex items-center justify-center text-slate-300"><Package size={28} /></div>
                                   )}
-                                </div>
+                                </>
+                              ) : product.price > 0 ? (
+                                <span className="font-extrabold text-base text-emerald-600">
+                                  R$ {product.price.toFixed(2)}{product.isByWeight ? '/kg' : ''}
+                                </span>
+                              ) : (
+                                <span className="font-bold text-xs text-slate-500">Sob consulta</span>
+                              )}
+                            </div>
+
+                            {isOutOfStock ? (
+                              <span className="text-[10px] font-black uppercase text-red-600 bg-red-50 px-2.5 py-1 rounded-lg shrink-0">
+                                Esgotado
+                              </span>
+                            ) : isOrderingBlockedByClosed ? (
+                              <span className="text-[10px] font-black uppercase text-slate-500 bg-slate-100 px-2.5 py-1 rounded-lg shrink-0">
+                                Fechado
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleAddToCart(product);
+                                }}
+                                className="px-3 py-1.5 rounded-xl bg-primary text-white text-[11px] font-black uppercase tracking-wider shadow-sm hover:opacity-90 active:scale-95 transition-all flex items-center gap-1 shrink-0 cursor-pointer"
+                              >
+                                <PlusIcon size={13} strokeWidth={3} />
+                                <span>{inCartQty > 0 && !product.isByWeight ? `ADD (${inCartQty})` : 'ADD'}</span>
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                        <div
+                          onClick={(e) => {
+                            if (product.imageUrl) {
+                              e.stopPropagation();
+                              handleExpandProductImages(product, 0);
+                            }
+                          }}
+                          className={`w-24 h-24 sm:w-28 sm:h-28 rounded-2xl overflow-hidden shrink-0 bg-slate-100 border border-slate-100 relative self-center group/img ${
+                            product.imageUrl ? 'cursor-zoom-in' : ''
+                          }`}
+                          title={product.imageUrl ? "Clique para ampliar a foto" : undefined}
+                        >
+                          {product.imageUrl ? (
+                            <>
+                              <img src={product.imageUrl} alt={product.name} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" loading="lazy" />
+                              <div className="absolute inset-0 bg-black/25 opacity-0 group-hover/img:opacity-100 transition-opacity flex items-center justify-center pointer-events-none">
+                                <Maximize2 size={20} className="text-white drop-shadow-md" />
                               </div>
-                            );
-                          })}
+                            </>
+                          ) : (
+                            <div className="w-full h-full flex items-center justify-center text-slate-300"><Package size={28} /></div>
+                          )}
                         </div>
                       </div>
-                    )}
+                    );
+                  };
 
-                    {/* CATEGORIZED SECTIONS */}
-                    {(() => {
-                      const definedCategories = categories.filter(c => c !== 'Todos');
-
-                      if (definedCategories.length === 0) {
-                        const allProds = products.filter(p => p.showInMenu !== false);
-                        if (allProds.length === 0) return null;
-                        return (
-                          <div className="space-y-3">
-                            <h2 className="text-xs font-black text-slate-800 uppercase tracking-widest px-1">
-                              Todos os Produtos
+                  return searchTerm || activeCategory !== 'Todos' ? (
+                    <div className="space-y-3">
+                      <h2 className="text-xs font-black text-slate-500 uppercase tracking-widest px-1">
+                        {searchTerm ? `Resultados para "${searchTerm}"` : activeCategory.toUpperCase()}
+                      </h2>
+                      {filteredProducts.length === 0 ? (
+                        <div className="py-12 text-center bg-white rounded-2xl border border-slate-200 p-6">
+                          <Package size={36} className="text-slate-300 mx-auto mb-2" />
+                          <p className="text-xs font-bold text-slate-600">Nenhum produto encontrado</p>
+                        </div>
+                      ) : (
+                        filteredProducts.map(product => renderExternalProductCard(product))
+                      )}
+                    </div>
+                  ) : (
+                    <div className="space-y-8">
+                      {/* DESTAQUES & MAIS PEDIDOS */}
+                      {featuredProducts.length > 0 && (
+                        <div className="space-y-3">
+                          <div className="flex items-center justify-between px-1">
+                            <h2 className="text-xs font-black text-slate-800 uppercase tracking-widest flex items-center gap-1.5">
+                              <Sparkles size={14} className="text-amber-500 fill-amber-400" /> DESTAQUES
                             </h2>
-                            <div className="space-y-3">
-                              {allProds.map(product => {
-                                const promoPrice = getPromotionalPrice(product);
-                                const discountPct = getPromotionalDiscountPercentage(product) || (product.discountPercentage || 0);
-                                const isOutOfStock = product.stock != null && product.stock <= 0;
-                                return (
-                                  <div 
-                                    key={product.id}
-                                    onClick={() => { if (!isOutOfStock) handleAddToCart(product); }}
-                                    className={`p-3.5 sm:p-4 bg-white rounded-2xl border border-slate-200/90 shadow-xs hover:shadow-md transition-all flex gap-3 text-left group ${
-                                      isOutOfStock ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer active:scale-[0.99]'
-                                    }`}
-                                  >
-                                    <div className="flex-1 min-w-0 flex flex-col justify-between">
-                                      <div>
-                                        <div className="flex items-center gap-1.5 flex-wrap mb-1">
-                                          {(product.isFeatured || (product.featuredDays && product.featuredDays.length > 0) || (product.featuredDay !== undefined && product.featuredDay !== null && product.featuredDay !== -1)) && (
-                                            <span className="bg-amber-100 text-amber-900 text-[9px] font-black uppercase px-2 py-0.5 rounded-md inline-flex items-center gap-1">
-                                              <Sparkles size={9} className="text-amber-600 fill-amber-500" /> DESTAQUE
-                                            </span>
-                                          )}
-                                          {product.isHighlight && (
-                                            <span className="bg-pink-100 text-pink-700 text-[9px] font-black uppercase px-2 py-0.5 rounded-md">
-                                              EDIÇÃO LIMITADA
-                                            </span>
-                                          )}
-                                          {((product.minOrderQuantity || product.units || 0) > 1) && (
-                                            <span className="bg-indigo-50 text-indigo-700 text-[9px] font-black px-1.5 py-0.5 rounded-md">
-                                              Mín. {product.minOrderQuantity || product.units} un.
-                                            </span>
-                                          )}
-                                        </div>
-                                        <h3 className="font-bold text-sm sm:text-base text-slate-800 leading-snug group-hover:text-primary transition-colors line-clamp-2">
-                                          {product.name}
-                                        </h3>
-                                        {product.description && (
-                                          <p className="text-[11px] sm:text-xs text-slate-500 line-clamp-2 mt-1 leading-relaxed">
-                                            {product.description}
-                                          </p>
-                                        )}
-                                      </div>
-                                      <div className="mt-3 flex items-baseline justify-between gap-2 flex-wrap">
-                                        <div className="flex items-baseline gap-2 flex-wrap">
-                                          {promoPrice !== null ? (
-                                            <>
-                                              <span className="font-extrabold text-base text-emerald-600">
-                                                R$ {promoPrice.toFixed(2)}{product.isByWeight ? '/kg' : ''}
-                                              </span>
-                                              <span className="text-[11px] text-slate-400 line-through">
-                                                R$ {product.price.toFixed(2)}
-                                              </span>
-                                              {discountPct > 0 && (
-                                                <span className="bg-emerald-100 text-emerald-700 text-[10px] font-black px-1.5 py-0.5 rounded-md">
-                                                  -{discountPct}%
-                                                </span>
-                                              )}
-                                            </>
-                                          ) : product.price > 0 ? (
-                                            <span className="font-extrabold text-base text-emerald-600">
-                                              R$ {product.price.toFixed(2)}{product.isByWeight ? '/kg' : ''}
-                                            </span>
-                                          ) : (
-                                            <span className="font-bold text-xs text-slate-500">Sob consulta</span>
-                                          )}
-                                        </div>
-                                        {isOutOfStock && (
-                                          <span className="text-[10px] font-black uppercase text-red-600 bg-red-50 px-2 py-0.5 rounded-md">
-                                            Esgotado
-                                          </span>
-                                        )}
-                                      </div>
-                                    </div>
-                                    <div 
-                                      onClick={(e) => {
-                                        if (product.imageUrl) {
-                                          e.stopPropagation();
-                                          handleExpandProductImages(product, 0);
-                                        }
-                                      }}
-                                      className={`w-24 h-24 sm:w-28 sm:h-28 rounded-2xl overflow-hidden shrink-0 bg-slate-100 border border-slate-100 relative self-center group/img ${
-                                        product.imageUrl ? 'cursor-zoom-in' : ''
-                                      }`}
-                                      title={product.imageUrl ? "Clique para ampliar a foto" : undefined}
-                                    >
-                                      {product.imageUrl ? (
-                                        <>
-                                          <img src={product.imageUrl} alt={product.name} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" loading="lazy" />
-                                          <div className="absolute inset-0 bg-black/25 opacity-0 group-hover/img:opacity-100 transition-opacity flex items-center justify-center pointer-events-none">
-                                            <Maximize2 size={20} className="text-white drop-shadow-md" />
-                                          </div>
-                                        </>
-                                      ) : (
-                                        <div className="w-full h-full flex items-center justify-center text-slate-300"><Package size={28} /></div>
-                                      )}
-                                    </div>
-                                  </div>
-                                );
-                              })}
-                            </div>
+                            <span className="text-[10px] font-bold text-amber-800 bg-amber-50 px-2.5 py-0.5 rounded-full border border-amber-200/80">
+                              Mais pedidos & Recomendações
+                            </span>
                           </div>
-                        );
-                      }
+                          <div className="space-y-3">
+                            {featuredProducts.map(product => renderExternalProductCard(product, { forceFeaturedBadge: true }))}
+                          </div>
+                        </div>
+                      )}
 
-                      const uncategorized = products.filter(
-                        p => p.showInMenu !== false && (!p.category || !p.category.trim() || !definedCategories.includes(p.category.trim()))
-                      );
+                      {/* CATEGORIZED SECTIONS */}
+                      {(() => {
+                        const definedCategories = categories.filter(c => c !== 'Todos');
 
-                      return (
-                        <>
-                          {definedCategories.map(cat => {
-                            const catProds = products.filter(p => p.showInMenu !== false && (p.category || '').trim() === cat);
-                            if (catProds.length === 0) return null;
-                            return (
-                              <div key={cat} className="space-y-3">
-                                <h2 className="text-xs font-black text-slate-800 uppercase tracking-widest px-1">
-                                  {cat}
-                                </h2>
-                                <div className="space-y-3">
-                                  {catProds.map(product => {
-                                    const promoPrice = getPromotionalPrice(product);
-                                    const discountPct = getPromotionalDiscountPercentage(product) || (product.discountPercentage || 0);
-                                    const isOutOfStock = product.stock != null && product.stock <= 0;
-                                    return (
-                                      <div 
-                                        key={product.id}
-                                        onClick={() => { if (!isOutOfStock) handleAddToCart(product); }}
-                                        className={`p-3.5 sm:p-4 bg-white rounded-2xl border border-slate-200/90 shadow-xs hover:shadow-md transition-all flex gap-3 text-left group ${
-                                          isOutOfStock ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer active:scale-[0.99]'
-                                        }`}
-                                      >
-                                        <div className="flex-1 min-w-0 flex flex-col justify-between">
-                                          <div>
-                                            <div className="flex items-center gap-1.5 flex-wrap mb-1">
-                                              {(product.isFeatured || (product.featuredDays && product.featuredDays.length > 0) || (product.featuredDay !== undefined && product.featuredDay !== null && product.featuredDay !== -1)) && (
-                                                <span className="bg-amber-100 text-amber-900 text-[9px] font-black uppercase px-2 py-0.5 rounded-md inline-flex items-center gap-1">
-                                                  <Sparkles size={9} className="text-amber-600 fill-amber-500" /> DESTAQUE
-                                                </span>
-                                              )}
-                                              {product.isHighlight && (
-                                                <span className="bg-pink-100 text-pink-700 text-[9px] font-black uppercase px-2 py-0.5 rounded-md">
-                                                  EDIÇÃO LIMITADA
-                                                </span>
-                                              )}
-                                              {((product.minOrderQuantity || product.units || 0) > 1) && (
-                                                <span className="bg-indigo-50 text-indigo-700 text-[9px] font-black px-1.5 py-0.5 rounded-md">
-                                                  Mín. {product.minOrderQuantity || product.units} un.
-                                                </span>
-                                              )}
-                                            </div>
-                                            <h3 className="font-bold text-sm sm:text-base text-slate-800 leading-snug group-hover:text-primary transition-colors line-clamp-2">
-                                              {product.name}
-                                            </h3>
-                                            {product.description && (
-                                              <p className="text-[11px] sm:text-xs text-slate-500 line-clamp-2 mt-1 leading-relaxed">
-                                                {product.description}
-                                              </p>
-                                            )}
-                                          </div>
-                                          <div className="mt-3 flex items-baseline justify-between gap-2 flex-wrap">
-                                            <div className="flex items-baseline gap-2 flex-wrap">
-                                              {promoPrice !== null ? (
-                                                <>
-                                                  <span className="font-extrabold text-base text-emerald-600">
-                                                    R$ {promoPrice.toFixed(2)}{product.isByWeight ? '/kg' : ''}
-                                                  </span>
-                                                  <span className="text-[11px] text-slate-400 line-through">
-                                                    R$ {product.price.toFixed(2)}
-                                                  </span>
-                                                  {discountPct > 0 && (
-                                                    <span className="bg-emerald-100 text-emerald-700 text-[10px] font-black px-1.5 py-0.5 rounded-md">
-                                                      -{discountPct}%
-                                                    </span>
-                                                  )}
-                                                </>
-                                              ) : product.price > 0 ? (
-                                                <span className="font-extrabold text-base text-emerald-600">
-                                                  R$ {product.price.toFixed(2)}{product.isByWeight ? '/kg' : ''}
-                                                </span>
-                                              ) : (
-                                                <span className="font-bold text-xs text-slate-500">Sob consulta</span>
-                                              )}
-                                            </div>
-                                            {isOutOfStock && (
-                                              <span className="text-[10px] font-black uppercase text-red-600 bg-red-50 px-2 py-0.5 rounded-md">
-                                                Esgotado
-                                              </span>
-                                            )}
-                                          </div>
-                                        </div>
-                                        <div 
-                                          onClick={(e) => {
-                                            if (product.imageUrl) {
-                                              e.stopPropagation();
-                                              handleExpandProductImages(product, 0);
-                                            }
-                                          }}
-                                          className={`w-24 h-24 sm:w-28 sm:h-28 rounded-2xl overflow-hidden shrink-0 bg-slate-100 border border-slate-100 relative self-center group/img ${
-                                            product.imageUrl ? 'cursor-zoom-in' : ''
-                                          }`}
-                                          title={product.imageUrl ? "Clique para ampliar a foto" : undefined}
-                                        >
-                                          {product.imageUrl ? (
-                                            <>
-                                              <img src={product.imageUrl} alt={product.name} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" loading="lazy" />
-                                              <div className="absolute inset-0 bg-black/25 opacity-0 group-hover/img:opacity-100 transition-opacity flex items-center justify-center pointer-events-none">
-                                                <Maximize2 size={20} className="text-white drop-shadow-md" />
-                                              </div>
-                                            </>
-                                          ) : (
-                                            <div className="w-full h-full flex items-center justify-center text-slate-300"><Package size={28} /></div>
-                                          )}
-                                        </div>
-                                      </div>
-                                    );
-                                  })}
-                                </div>
-                              </div>
-                            );
-                          })}
-
-                          {uncategorized.length > 0 && (
-                            <div key="outros-geral" className="space-y-3">
+                        if (definedCategories.length === 0) {
+                          const allProds = products.filter(p => p.showInMenu !== false);
+                          if (allProds.length === 0) return null;
+                          return (
+                            <div className="space-y-3">
                               <h2 className="text-xs font-black text-slate-800 uppercase tracking-widest px-1">
-                                Outros
+                                Todos os Produtos
                               </h2>
                               <div className="space-y-3">
-                                {uncategorized.map(product => {
-                                  const promoPrice = getPromotionalPrice(product);
-                                  const discountPct = getPromotionalDiscountPercentage(product) || (product.discountPercentage || 0);
-                                  const isOutOfStock = product.stock != null && product.stock <= 0;
-                                  return (
-                                    <div 
-                                      key={product.id}
-                                      onClick={() => { if (!isOutOfStock) handleAddToCart(product); }}
-                                      className={`p-3.5 sm:p-4 bg-white rounded-2xl border border-slate-200/90 shadow-xs hover:shadow-md transition-all flex gap-3 text-left group ${
-                                        isOutOfStock ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer active:scale-[0.99]'
-                                      }`}
-                                    >
-                                      <div className="flex-1 min-w-0 flex flex-col justify-between">
-                                        <div>
-                                          <div className="flex items-center gap-1.5 flex-wrap mb-1">
-                                            {(product.isFeatured || (product.featuredDays && product.featuredDays.length > 0) || (product.featuredDay !== undefined && product.featuredDay !== null && product.featuredDay !== -1)) && (
-                                              <span className="bg-amber-100 text-amber-900 text-[9px] font-black uppercase px-2 py-0.5 rounded-md inline-flex items-center gap-1">
-                                                <Sparkles size={9} className="text-amber-600 fill-amber-500" /> DESTAQUE
-                                              </span>
-                                            )}
-                                            {product.isHighlight && (
-                                              <span className="bg-pink-100 text-pink-700 text-[9px] font-black uppercase px-2 py-0.5 rounded-md">
-                                                EDIÇÃO LIMITADA
-                                              </span>
-                                            )}
-                                            {((product.minOrderQuantity || product.units || 0) > 1) && (
-                                              <span className="bg-indigo-50 text-indigo-700 text-[9px] font-black px-1.5 py-0.5 rounded-md">
-                                                Mín. {product.minOrderQuantity || product.units} un.
-                                              </span>
-                                            )}
-                                          </div>
-                                          <h3 className="font-bold text-sm sm:text-base text-slate-800 leading-snug group-hover:text-primary transition-colors line-clamp-2">
-                                            {product.name}
-                                          </h3>
-                                          {product.description && (
-                                            <p className="text-[11px] sm:text-xs text-slate-500 line-clamp-2 mt-1 leading-relaxed">
-                                              {product.description}
-                                            </p>
-                                          )}
-                                        </div>
-                                        <div className="mt-3 flex items-baseline justify-between gap-2 flex-wrap">
-                                          <div className="flex items-baseline gap-2 flex-wrap">
-                                            {promoPrice !== null ? (
-                                              <>
-                                                <span className="font-extrabold text-base text-emerald-600">
-                                                  R$ {promoPrice.toFixed(2)}{product.isByWeight ? '/kg' : ''}
-                                                </span>
-                                                <span className="text-[11px] text-slate-400 line-through">
-                                                  R$ {product.price.toFixed(2)}
-                                                </span>
-                                                {discountPct > 0 && (
-                                                  <span className="bg-emerald-100 text-emerald-700 text-[10px] font-black px-1.5 py-0.5 rounded-md">
-                                                    -{discountPct}%
-                                                  </span>
-                                                )}
-                                              </>
-                                            ) : product.price > 0 ? (
-                                              <span className="font-extrabold text-base text-emerald-600">
-                                                R$ {product.price.toFixed(2)}{product.isByWeight ? '/kg' : ''}
-                                              </span>
-                                            ) : (
-                                              <span className="font-bold text-xs text-slate-500">Sob consulta</span>
-                                            )}
-                                          </div>
-                                          {isOutOfStock && (
-                                            <span className="text-[10px] font-black uppercase text-red-600 bg-red-50 px-2 py-0.5 rounded-md">
-                                              Esgotado
-                                            </span>
-                                          )}
-                                        </div>
-                                      </div>
-                                      <div 
-                                        onClick={(e) => {
-                                          if (product.imageUrl) {
-                                            e.stopPropagation();
-                                            handleExpandProductImages(product, 0);
-                                          }
-                                        }}
-                                        className={`w-24 h-24 sm:w-28 sm:h-28 rounded-2xl overflow-hidden shrink-0 bg-slate-100 border border-slate-100 relative self-center group/img ${
-                                          product.imageUrl ? 'cursor-zoom-in' : ''
-                                        }`}
-                                        title={product.imageUrl ? "Clique para ampliar a foto" : undefined}
-                                      >
-                                        {product.imageUrl ? (
-                                          <>
-                                            <img src={product.imageUrl} alt={product.name} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" loading="lazy" />
-                                            <div className="absolute inset-0 bg-black/25 opacity-0 group-hover/img:opacity-100 transition-opacity flex items-center justify-center pointer-events-none">
-                                              <Maximize2 size={20} className="text-white drop-shadow-md" />
-                                            </div>
-                                          </>
-                                        ) : (
-                                          <div className="w-full h-full flex items-center justify-center text-slate-300"><Package size={28} /></div>
-                                        )}
-                                      </div>
-                                    </div>
-                                  );
-                                })}
+                                {allProds.map(product => renderExternalProductCard(product))}
                               </div>
                             </div>
-                          )}
-                        </>
-                      );
-                    })()}
-                  </div>
-                )}
+                          );
+                        }
+
+                        const uncategorized = products.filter(
+                          p => p.showInMenu !== false && (!p.category || !p.category.trim() || !definedCategories.includes(p.category.trim()))
+                        );
+
+                        return (
+                          <>
+                            {definedCategories.map(cat => {
+                              const catProds = products.filter(p => p.showInMenu !== false && (p.category || '').trim() === cat);
+                              if (catProds.length === 0) return null;
+                              return (
+                                <div key={cat} className="space-y-3">
+                                  <h2 className="text-xs font-black text-slate-800 uppercase tracking-widest px-1">
+                                    {cat}
+                                  </h2>
+                                  <div className="space-y-3">
+                                    {catProds.map(product => renderExternalProductCard(product))}
+                                  </div>
+                                </div>
+                              );
+                            })}
+
+                            {uncategorized.length > 0 && (
+                              <div key="outros-geral" className="space-y-3">
+                                <h2 className="text-xs font-black text-slate-800 uppercase tracking-widest px-1">
+                                  Outros
+                                </h2>
+                                <div className="space-y-3">
+                                  {uncategorized.map(product => renderExternalProductCard(product))}
+                                </div>
+                              </div>
+                            )}
+                          </>
+                        );
+                      })()}
+                    </div>
+                  );
+                })()}
               </div>
             )}
 
@@ -3252,11 +3000,16 @@ const DigitalMenu: React.FC<Props> = ({ storeId, products, categories: externalC
                     {promotionalProducts.map(product => {
                       const promoPrice = getPromotionalPrice(product) || product.price;
                       const discountPct = getPromotionalDiscountPercentage(product) || (product.discountPercentage || 10);
+                      const isOutOfStock = product.stock != null && product.stock <= 0;
+                      const canAdd = !isOutOfStock && !isOrderingBlockedByClosed;
+                      const inCartQty = cart.reduce((sum, item) => (item.originalProductId || item.productId) === product.id ? sum + item.quantity : sum, 0);
                       return (
                         <div 
                           key={product.id}
-                          onClick={() => handleAddToCart(product)}
-                          className="p-4 bg-white rounded-2xl border border-slate-200 shadow-xs flex gap-3 cursor-pointer group active:scale-[0.99] hover:shadow-sm transition-all text-left"
+                          onClick={() => { if (canAdd) handleAddToCart(product); }}
+                          className={`p-4 bg-white rounded-2xl border border-slate-200 shadow-xs flex gap-3 group hover:shadow-sm transition-all text-left ${
+                            isOutOfStock ? 'opacity-60 cursor-not-allowed' : canAdd ? 'cursor-pointer active:scale-[0.99]' : 'opacity-90 cursor-default'
+                          }`}
                         >
                           <div className="flex-1 min-w-0 flex flex-col justify-between">
                             <div>
@@ -3272,16 +3025,39 @@ const DigitalMenu: React.FC<Props> = ({ storeId, products, categories: externalC
                                 </p>
                               )}
                             </div>
-                            <div className="mt-3 flex items-baseline gap-2 flex-wrap">
-                              <span className="font-extrabold text-base text-emerald-600">
-                                R$ {promoPrice.toFixed(2)}
-                              </span>
-                              <span className="text-xs text-slate-400 line-through">
-                                R$ {product.price.toFixed(2)}
-                              </span>
-                              <span className="bg-emerald-100 text-emerald-700 text-[10px] font-black px-1.5 py-0.5 rounded-md">
-                                -{discountPct}%
-                              </span>
+                            <div className="mt-3 flex items-center justify-between gap-2 flex-wrap">
+                              <div className="flex items-baseline gap-2 flex-wrap">
+                                <span className="font-extrabold text-base text-emerald-600">
+                                  R$ {promoPrice.toFixed(2)}
+                                </span>
+                                <span className="text-xs text-slate-400 line-through">
+                                  R$ {product.price.toFixed(2)}
+                                </span>
+                                <span className="bg-emerald-100 text-emerald-700 text-[10px] font-black px-1.5 py-0.5 rounded-md">
+                                  -{discountPct}%
+                                </span>
+                              </div>
+                              {isOutOfStock ? (
+                                <span className="text-[10px] font-black uppercase text-red-600 bg-red-50 px-2.5 py-1 rounded-lg shrink-0">
+                                  Esgotado
+                                </span>
+                              ) : isOrderingBlockedByClosed ? (
+                                <span className="text-[10px] font-black uppercase text-slate-500 bg-slate-100 px-2.5 py-1 rounded-lg shrink-0">
+                                  Fechado
+                                </span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleAddToCart(product);
+                                  }}
+                                  className="px-3 py-1.5 rounded-xl bg-primary text-white text-[11px] font-black uppercase tracking-wider shadow-sm hover:opacity-90 active:scale-95 transition-all flex items-center gap-1 shrink-0 cursor-pointer"
+                                >
+                                  <PlusIcon size={13} strokeWidth={3} />
+                                  <span>{inCartQty > 0 && !product.isByWeight ? `ADD (${inCartQty})` : 'ADD'}</span>
+                                </button>
+                              )}
                             </div>
                           </div>
                           <div 
@@ -3865,8 +3641,8 @@ const DigitalMenu: React.FC<Props> = ({ storeId, products, categories: externalC
                           </>
                         )}
 
-                        {settings.allowSchedulingWhenClosed && (
-                           !isSchedulingMode ? (
+                        {(settings.allowSchedulingWhenClosed || requiresScheduling) && (
+                           !(isSchedulingMode || requiresScheduling) ? (
                               <button 
                                  type="button"
                                  onClick={() => setIsSchedulingMode(true)}
@@ -3877,22 +3653,26 @@ const DigitalMenu: React.FC<Props> = ({ storeId, products, categories: externalC
                               </button>
                            ) : (
                               <div className="p-5 bg-indigo-50/50 border border-indigo-100 rounded-3xl space-y-4 animate-scale-up mb-4">
-                                 <div className="flex items-center justify-between text-indigo-700">
+                                 <div className="flex items-center justify-between text-indigo-700 gap-2">
                                     <div className="flex items-center gap-2">
                                        <Clock size={18} />
-                                       <h4 className="font-black text-xs uppercase tracking-wider">Agendar Horário de Entrega/Retirada</h4>
+                                       <h4 className="font-black text-xs uppercase tracking-wider">
+                                         {requiresScheduling ? 'Agendamento Obrigatório (Loja Fechada)' : 'Agendar Horário de Entrega/Retirada'}
+                                       </h4>
                                     </div>
-                                    <button 
-                                       type="button"
-                                       onClick={() => {
-                                          setIsSchedulingMode(false);
-                                          setSelectedScheduledDate('');
-                                          setSelectedScheduledTime('');
-                                       }}
-                                       className="text-[10px] font-black uppercase text-red-600 hover:underline"
-                                    >
-                                       Desativar Agendamento
-                                    </button>
+                                    {!requiresScheduling && (
+                                      <button 
+                                         type="button"
+                                         onClick={() => {
+                                            setIsSchedulingMode(false);
+                                            setSelectedScheduledDate('');
+                                            setSelectedScheduledTime('');
+                                         }}
+                                         className="text-[10px] font-black uppercase text-red-600 hover:underline shrink-0"
+                                      >
+                                         Desativar Agendamento
+                                      </button>
+                                    )}
                                  </div>
                                  
                                  <div className="space-y-3">
@@ -4098,8 +3878,8 @@ const DigitalMenu: React.FC<Props> = ({ storeId, products, categories: externalC
                         </div>
                      </div>
 
-                     <button disabled={isSending} onClick={handleCheckout} className="w-full py-5 bg-secondary text-primary rounded-2xl font-black text-sm uppercase tracking-widest shadow-xl flex items-center justify-center gap-3">
-                        {isSending ? <Loader2 className="animate-spin" size={24}/> : <><Send size={20}/> Finalizar e Enviar Pedido</>}
+                     <button disabled={isSending || isOrderingBlockedByClosed} onClick={handleCheckout} className="w-full py-5 bg-secondary text-primary rounded-2xl font-black text-sm uppercase tracking-widest shadow-xl flex items-center justify-center gap-3 disabled:opacity-50 disabled:cursor-not-allowed">
+                        {isSending ? <Loader2 className="animate-spin" size={24}/> : <><Send size={20}/> {isOrderingBlockedByClosed ? 'Loja Fechada no Momento' : (isSchedulingMode || requiresScheduling) ? 'Agendar e Enviar Pedido' : 'Finalizar e Enviar Pedido'}</>}
                      </button>
                   </div>
                 ) : (
@@ -4235,12 +4015,24 @@ const DigitalMenu: React.FC<Props> = ({ storeId, products, categories: externalC
                        )}
                      </div>
                    )}
+                   {isOrderingBlockedByClosed && (
+                     <div className="p-3 bg-red-50 border border-red-200 rounded-2xl text-left flex items-center gap-2 text-xs font-bold text-red-700">
+                       <Power size={16} className="shrink-0" />
+                       <span>A loja está fechada no momento e não está aceitando pedidos.</span>
+                     </div>
+                   )}
                    <button
-                     disabled={!minQuantityValidation.isValid}
+                     disabled={!minQuantityValidation.isValid || isOrderingBlockedByClosed}
                      onClick={() => setCheckoutStep('details')}
                      className="w-full py-5 bg-secondary text-primary rounded-2xl font-black text-sm uppercase tracking-widest shadow-xl active:scale-95 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
                    >
-                     {minQuantityValidation.isValid ? 'Prosseguir para Identificação' : 'Atingir Quantidade Mínima p/ Liberar'}
+                     {isOrderingBlockedByClosed
+                       ? 'Loja Fechada no Momento'
+                       : !minQuantityValidation.isValid
+                         ? 'Atingir Quantidade Mínima p/ Liberar'
+                         : requiresScheduling
+                           ? 'Prosseguir para Agendar Pedido'
+                           : 'Prosseguir para Identificação'}
                    </button>
                    <button onClick={handleCloseCart} className="w-full py-4 bg-gray-100 text-gray-600 rounded-2xl font-black text-xs uppercase tracking-widest hover:bg-gray-200 transition-all">
                      <div className="flex items-center justify-center gap-2">
