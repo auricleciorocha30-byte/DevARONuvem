@@ -26,7 +26,8 @@ import {
   CheckCircle2,
   Tag,
   Clock,
-  CreditCard
+  CreditCard,
+  X
 } from 'lucide-react';
 import { supabase } from './lib/supabase.ts';
 import { getComboItems } from './lib/formatters.ts';
@@ -124,6 +125,7 @@ function StoreContext() {
   const [loadingStore, setLoadingStore] = useState(!!storeSlug);
   const [storeError, setStoreError] = useState<{message: string, isSuspended: boolean} | null>(null);
   const [isBillingModalOpen, setIsBillingModalOpen] = useState(false);
+  const [isBillingReminderDismissed, setIsBillingReminderDismissed] = useState(false);
   const [billingNow, setBillingNow] = useState(() => Date.now());
 
   const [products, setProducts] = useState<Product[]>([]);
@@ -1367,12 +1369,13 @@ function StoreContext() {
             isOffline={isOffline}
             ecosystemUsage={ecosystemUsage}
             refreshEcosystemUsage={loadEcosystemUsage}
-            billingReminder={billingStatus?.isExpiringSoon && !billingStatus.isBlockedByBilling ? {
+            billingReminder={!isBillingReminderDismissed && billingStatus?.isExpiringSoon && !billingStatus.isBlockedByBilling ? {
               daysRemaining: billingStatus.daysRemaining,
               formattedDueDate: billingStatus.formattedDueDate,
               amount: billingStatus.charge.finalAmount
             } : null}
             onOpenBillingModal={() => setIsBillingModalOpen(true)}
+            onDismissBillingReminder={() => setIsBillingReminderDismissed(true)}
           />
         ) : (
           <Navigate to={`/login${lojaParam}${lojaParam ? '&' : '?'}role=atendente&target=/pdv`} replace />
@@ -1403,8 +1406,9 @@ function StoreContext() {
               <AdminLayout
                 settings={settings}
                 onLogout={() => handleSetUser(null)}
-                billingStatus={billingStatus}
+                billingStatus={isBillingReminderDismissed ? null : billingStatus}
                 onOpenBillingModal={() => setIsBillingModalOpen(true)}
+                onDismissBillingReminder={() => setIsBillingReminderDismissed(true)}
               /> : 
               adminUser.role === 'ENTREGADOR' ?
                 <Navigate to={`/entregas${lojaParam}`} /> :
@@ -1499,12 +1503,14 @@ function AdminLayout({
   settings,
   onLogout,
   billingStatus,
-  onOpenBillingModal
+  onOpenBillingModal,
+  onDismissBillingReminder
 }: {
   settings: StoreSettings;
   onLogout: () => void;
   billingStatus?: StoreBillingStatus | null;
   onOpenBillingModal?: () => void;
+  onDismissBillingReminder?: () => void;
 }) {
   const location = useLocation();
   const [searchParams] = useSearchParams();
@@ -1562,8 +1568,8 @@ function AdminLayout({
       </aside>
       <main className="flex-1 overflow-y-auto overflow-x-hidden md:p-8 p-4 bg-gray-50">
         {billingStatus && !billingStatus.isBlockedByBilling && billingStatus.isExpiringSoon && onOpenBillingModal && (
-          <div className="mb-6 bg-amber-50 border-2 border-amber-300 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-sm no-print">
-            <div className="flex items-start sm:items-center gap-3">
+          <div className="mb-6 bg-amber-50 border-2 border-amber-300 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-sm no-print relative">
+            <div className="flex items-start sm:items-center gap-3 pr-8 sm:pr-0">
               <div className="w-10 h-10 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
                 <Clock size={20} />
               </div>
@@ -1576,13 +1582,26 @@ function AdminLayout({
                 </p>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={onOpenBillingModal}
-              className="px-4 py-2.5 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 shrink-0 shadow transition-colors"
-            >
-              <CreditCard size={16} /> Pagar Agora
-            </button>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={onOpenBillingModal}
+                className="flex-1 sm:flex-none px-4 py-2.5 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 shrink-0 shadow transition-colors"
+              >
+                <CreditCard size={16} /> Pagar Agora
+              </button>
+              {onDismissBillingReminder && (
+                <button
+                  type="button"
+                  onClick={onDismissBillingReminder}
+                  aria-label="Fechar lembrete de vencimento"
+                  title="Fechar lembrete"
+                  className="p-2 rounded-xl text-amber-800 hover:bg-amber-200/70 transition-colors absolute top-3 right-3 sm:static"
+                >
+                  <X size={18} />
+                </button>
+              )}
+            </div>
           </div>
         )}
         <Outlet />

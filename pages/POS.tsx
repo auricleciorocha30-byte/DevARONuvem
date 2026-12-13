@@ -74,6 +74,7 @@ interface POSProps {
     amount: number;
   } | null;
   onOpenBillingModal?: () => void;
+  onDismissBillingReminder?: () => void;
 }
 
 interface Payment {
@@ -85,7 +86,8 @@ interface Payment {
   installments?: number;
 }
 
-export default function POS({ storeId, user, settings, orders, products: propProducts, onLogout, updateStatus, isOffline, ecosystemUsage, refreshEcosystemUsage, billingReminder, onOpenBillingModal }: POSProps) {
+export default function POS({ storeId, user, settings, orders, products: propProducts, onLogout, updateStatus, isOffline, ecosystemUsage, refreshEcosystemUsage, billingReminder, onOpenBillingModal, onDismissBillingReminder }: POSProps) {
+  const [localBillingDismissed, setLocalBillingDismissed] = useState(false);
   const navigate = useNavigate();
   const [products, setProducts] = useState<Product[]>(propProducts || []);
   const [managerModal, setManagerModal] = useState<{
@@ -3477,7 +3479,7 @@ export default function POS({ storeId, user, settings, orders, products: propPro
               <span>Atenção: Você atingiu {Math.floor((ecosystemUsage.ordersThisMonth / settings.maxOrdersPerMonth) * 100)}% do seu limite de pedidos mensal ({ecosystemUsage.ordersThisMonth}/{settings.maxOrdersPerMonth}).</span>
           </div>
       )}
-      {billingReminder && onOpenBillingModal && (
+      {billingReminder && !localBillingDismissed && onOpenBillingModal && (
           <div className="fixed bottom-4 right-4 z-[98] max-w-md bg-amber-50 border-2 border-amber-400 text-amber-950 py-3 px-4 rounded-2xl shadow-2xl flex items-center gap-3 text-xs font-bold">
               <AlertCircle size={20} className="text-amber-600 shrink-0" />
               <div className="flex-1">
@@ -3489,6 +3491,18 @@ export default function POS({ storeId, user, settings, orders, products: propPro
                 className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-xl font-black uppercase tracking-wider shrink-0 transition-colors"
               >
                 Pagar Agora
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setLocalBillingDismissed(true);
+                  onDismissBillingReminder?.();
+                }}
+                aria-label="Fechar lembrete de vencimento"
+                title="Fechar lembrete"
+                className="p-1.5 rounded-xl text-amber-800 hover:bg-amber-200/70 transition-colors shrink-0"
+              >
+                <X size={16} />
               </button>
           </div>
       )}
