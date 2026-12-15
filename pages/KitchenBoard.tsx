@@ -1,6 +1,6 @@
 
 import React, { useMemo, useState, useEffect } from 'react';
-import { Order, OrderStatus } from '../types';
+import { Order, OrderStatus, StoreSettings } from '../types';
 import { ChefHat, Clock, Utensils, ShoppingBag, Truck, CheckCircle, Hash, DollarSign, MapPin, Scale } from 'lucide-react';
 import InstallPrompt from '../components/InstallPrompt';
 import { getComboItems } from '../lib/formatters';
@@ -8,9 +8,10 @@ import { getComboItems } from '../lib/formatters';
 interface Props {
   orders: Order[];
   updateStatus: (id: string, status: OrderStatus) => Promise<void>;
+  settings?: StoreSettings;
 }
 
-const KitchenBoard: React.FC<Props> = ({ orders, updateStatus }) => {
+const KitchenBoard: React.FC<Props> = ({ orders, updateStatus, settings }) => {
   const [currentTime, setCurrentTime] = useState(new Date());
 
   useEffect(() => {
@@ -51,6 +52,11 @@ const KitchenBoard: React.FC<Props> = ({ orders, updateStatus }) => {
     return `${elapsed} min`;
   };
 
+  const showSalaoColumn =
+    settings?.isTableOrderActive !== false ||
+    settings?.isCommandOrderActive !== false ||
+    columns.salao.length > 0;
+
   return (
     <div className="bg-zinc-900 text-white p-6 flex flex-col gap-6 font-sans h-screen max-h-screen overflow-hidden">
       <header className="shrink-0 flex justify-between items-center border-b border-white/10 pb-4">
@@ -72,8 +78,9 @@ const KitchenBoard: React.FC<Props> = ({ orders, updateStatus }) => {
         </div>
       </header>
 
-      <div className="flex-1 grid grid-cols-1 md:grid-cols-3 gap-6 overflow-hidden min-h-0">
+      <div className={`flex-1 grid grid-cols-1 ${showSalaoColumn ? 'md:grid-cols-3' : 'md:grid-cols-2'} gap-6 overflow-hidden min-h-0`}>
         {/* COLUNA SALÃO */}
+        {showSalaoColumn && (
         <section className="flex flex-col bg-zinc-800/40 rounded-[2.5rem] border border-white/5 overflow-hidden">
           <div className="p-6 flex items-center justify-between border-b border-white/5 bg-blue-500/10">
             <div className="flex items-center gap-3">
@@ -89,6 +96,7 @@ const KitchenBoard: React.FC<Props> = ({ orders, updateStatus }) => {
             {columns.salao.length === 0 && <EmptyState text="Nenhum pedido no salão" />}
           </div>
         </section>
+        )}
 
         {/* COLUNA RETIRADA / VIAGEM */}
         <section className="flex flex-col bg-zinc-800/40 rounded-[2.5rem] border border-white/5 overflow-hidden">

@@ -449,15 +449,21 @@ const DigitalMenu: React.FC<Props> = ({ storeId, products, categories: externalC
     return null;
   }, [settings.operatingHours, settings.shiftAutomation, isStoreClosed, storeClockTick]);
 
+  const isTablesEnabled = settings.isTableOrderActive !== false;
+  const isCommandsEnabled = settings.isCommandOrderActive !== false;
+
   const [hasSelectedMode, setHasSelectedMode] = useState(() => {
-    if (urlType && ['BALCAO', 'ENTREGA', 'MESA', 'COMANDA'].includes(urlType)) return true;
+    if (urlType === 'BALCAO' || urlType === 'ENTREGA') return true;
+    if (urlType === 'MESA' && settings.isTableOrderActive !== false) return true;
+    if (urlType === 'COMANDA' && settings.isCommandOrderActive !== false) return true;
     if (isWaitstaff) return true;
-    if (effectiveTable && settings.isTableOrderActive) return true;
+    if (effectiveTable && settings.isTableOrderActive !== false) return true;
     if (!urlModo || urlModo === 'externo') return true;
     
     if (urlModo === 'local') {
-        if (settings.isTableOrderActive && settings.isCommandOrderActive === false) return true;
-        if (!settings.isTableOrderActive && settings.isCommandOrderActive !== false) return true;
+        if (settings.isTableOrderActive === false && settings.isCommandOrderActive === false) return true;
+        if (settings.isTableOrderActive !== false && settings.isCommandOrderActive === false) return true;
+        if (settings.isTableOrderActive === false && settings.isCommandOrderActive !== false) return true;
     }
     
     return false;
@@ -469,33 +475,48 @@ const DigitalMenu: React.FC<Props> = ({ storeId, products, categories: externalC
     })();
     if (urlType === 'BALCAO' && (hasStaffSession || settings.isCounterPickupActive)) return 'BALCAO';
     if (urlType === 'ENTREGA' && (hasStaffSession || settings.isDeliveryActive)) return 'ENTREGA';
-    if (urlType === 'COMANDA') return 'COMANDA';
-    if (effectiveTable && settings.isTableOrderActive) return 'MESA';
+    if (urlType === 'COMANDA' && settings.isCommandOrderActive !== false) return 'COMANDA';
+    if (effectiveTable && settings.isTableOrderActive !== false) return 'MESA';
     
     if (urlModo === 'local') {
-        if (settings.isTableOrderActive && settings.isCommandOrderActive === false) return 'MESA';
-        if (!settings.isTableOrderActive && settings.isCommandOrderActive !== false) return 'COMANDA';
-        return 'MESA';
+        if (settings.isTableOrderActive !== false) return 'MESA';
+        if (settings.isCommandOrderActive !== false) return 'COMANDA';
+        if (settings.isDeliveryActive) return 'ENTREGA';
+        return 'BALCAO';
     }
     if (urlModo === 'externo' || !urlModo) {
         if (settings.isDeliveryActive) return 'ENTREGA';
         if (settings.isCounterPickupActive) return 'BALCAO';
     }
     
-    return hasStaffSession ? 'MESA' : 'ENTREGA';
+    if (hasStaffSession) {
+      if (settings.isTableOrderActive !== false) return 'MESA';
+      if (settings.isCommandOrderActive !== false) return 'COMANDA';
+      if (settings.isDeliveryActive) return 'ENTREGA';
+      return 'BALCAO';
+    }
+    return settings.isDeliveryActive ? 'ENTREGA' : 'BALCAO';
   });
 
   useEffect(() => {
-    if (isWaitstaff && !urlType && !effectiveTable && orderType === 'BALCAO') {
-        setOrderType('MESA');
+    if (orderType === 'MESA' && !isTablesEnabled) {
+      setOrderType(isCommandsEnabled && urlModo === 'local' ? 'COMANDA' : (settings.isCounterPickupActive ? 'BALCAO' : 'ENTREGA'));
+      return;
     }
-  }, [isWaitstaff, urlType, effectiveTable, orderType]);
+    if (orderType === 'COMANDA' && !isCommandsEnabled) {
+      setOrderType(isTablesEnabled && urlModo === 'local' ? 'MESA' : (settings.isCounterPickupActive ? 'BALCAO' : 'ENTREGA'));
+      return;
+    }
+    if (isWaitstaff && !urlType && !effectiveTable && orderType === 'BALCAO' && isTablesEnabled) {
+      setOrderType('MESA');
+    }
+  }, [isWaitstaff, urlType, effectiveTable, orderType, isTablesEnabled, isCommandsEnabled, urlModo, settings.isCounterPickupActive]);
 
   const handleResetMode = () => {
     if (urlType || effectiveTable) return; // Don't reset if locked by URL
     
     // Don't reset if urlModo locks to a single option
-    if (urlModo === 'local' && (!settings.isTableOrderActive || settings.isCommandOrderActive === false)) return;
+    if (urlModo === 'local' && (!isTablesEnabled || !isCommandsEnabled)) return;
     if (urlModo === 'externo' && (!settings.isCounterPickupActive || !settings.isDeliveryActive)) return;
     
     setHasSelectedMode(false);
@@ -2101,7 +2122,7 @@ const DigitalMenu: React.FC<Props> = ({ storeId, products, categories: externalC
     }
   };
 
-  if (!hasSelectedMode && !isWaitstaff && urlModo === 'local') {
+  if (!hasSelectedMode && !isWaitstaff && urlModo === 'local' && (isTablesEnabled || isCommandsEnabled)) {
     return (
       <div className="min-h-screen bg-primary flex flex-col items-center justify-center p-6 text-zinc-900 relative">
         {rawIsWaitstaff && viewAsCustomer && (

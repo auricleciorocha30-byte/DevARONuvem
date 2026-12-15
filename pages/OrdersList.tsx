@@ -46,11 +46,19 @@ interface GroupedOrder {
 }
 
 const OrdersList: React.FC<Props> = ({ orders, updateStatus, products, addOrder, settings, updateOrder }) => {
+  const isTablesEnabled = settings.isTableOrderActive !== false;
+  const isCommandsEnabled = settings.isCommandOrderActive !== false;
   const [filterType, setFilterType] = useState<'TODOS' | OrderType | 'FINALIZADOS'>('TODOS');
   const [printOrder, setPrintOrder] = useState<GroupedOrder | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
   const [isEmittingNfce, setIsEmittingNfce] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
+
+  useEffect(() => {
+    if ((filterType === 'MESA' && !isTablesEnabled) || (filterType === 'COMANDA' && !isCommandsEnabled)) {
+      setFilterType('TODOS');
+    }
+  }, [filterType, isTablesEnabled, isCommandsEnabled]);
 
   const displayGroups = useMemo(() => {
     let filteredOrders = orders;
@@ -479,7 +487,14 @@ const OrdersList: React.FC<Props> = ({ orders, updateStatus, products, addOrder,
 
       <div className="flex flex-wrap gap-4 items-center justify-between">
           <div className="flex gap-2 overflow-x-auto pb-2 no-scrollbar">
-              {['TODOS', 'MESA', 'COMANDA', 'BALCAO', 'ENTREGA', 'FINALIZADOS'].map(f => (
+              {[
+                'TODOS',
+                ...(isTablesEnabled ? ['MESA'] : []),
+                ...(isCommandsEnabled ? ['COMANDA'] : []),
+                'BALCAO',
+                'ENTREGA',
+                'FINALIZADOS'
+              ].map(f => (
                 <button key={f} onClick={() => setFilterType(f as any)} className={`px-6 py-2.5 rounded-2xl font-bold text-sm border transition-all ${filterType === f ? 'bg-primary text-white border-primary shadow-md' : 'bg-white text-gray-400 border-gray-100'}`}>
                   {f === 'BALCAO' ? 'RETIRADA / VIAGEM' : f}
                 </button>
@@ -492,7 +507,7 @@ const OrdersList: React.FC<Props> = ({ orders, updateStatus, products, addOrder,
             </div>
             <input 
               type="text"
-              placeholder="Pesquisar pedido, cliente, mesa..."
+              placeholder={isTablesEnabled ? "Pesquisar pedido, cliente, mesa..." : "Pesquisar pedido, cliente..."}
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               className="w-full pl-11 pr-4 py-3 bg-white border border-gray-100 rounded-2xl text-sm font-medium focus:outline-none focus:ring-4 focus:ring-primary/10 focus:border-primary transition-all shadow-sm"

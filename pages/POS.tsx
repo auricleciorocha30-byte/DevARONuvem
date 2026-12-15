@@ -136,9 +136,14 @@ export default function POS({ storeId, user, settings, orders, products: propPro
     setRouletteDiscountPercentagePos(0);
   };
   
+  const isTablesEnabled = settings.isTableOrderActive !== false;
+  const isCommandsEnabled = settings.isCommandOrderActive !== false;
+
   // Checkout State
   const [orderType, setOrderType] = useState<'BALCAO' | 'ENTREGA' | 'COMANDA' | 'MESA'>(() => {
     const saved = localStorage.getItem(`pos-orderType-${storeId}`);
+    if (saved === 'MESA' && settings.isTableOrderActive === false) return 'BALCAO';
+    if (saved === 'COMANDA' && settings.isCommandOrderActive === false) return 'BALCAO';
     return (saved as any) || 'BALCAO';
   });
   const [commandNumber, setCommandNumber] = useState(() => {
@@ -207,6 +212,17 @@ export default function POS({ storeId, user, settings, orders, products: propPro
     const saved = localStorage.getItem(`pos-loadedServiceFee-${storeId}`);
     return saved ? parseFloat(saved) : 0;
   });
+
+  useEffect(() => {
+    if (loadedCommandIds.length > 0) return;
+    if (orderType === 'MESA' && !isTablesEnabled) {
+      setOrderType('BALCAO');
+      setCommandNumber('');
+    } else if (orderType === 'COMANDA' && !isCommandsEnabled) {
+      setOrderType('BALCAO');
+      setCommandNumber('');
+    }
+  }, [isTablesEnabled, isCommandsEnabled, orderType, loadedCommandIds.length]);
 
   useEffect(() => {
     localStorage.setItem(`pos-cart-${storeId}`, JSON.stringify(cart));
@@ -2037,17 +2053,27 @@ export default function POS({ storeId, user, settings, orders, products: propPro
     }
     
     let num = commandNumber;
-    let currentType = orderType;
+    let currentType: 'BALCAO' | 'ENTREGA' | 'COMANDA' | 'MESA' = orderType;
     
     if (currentType === 'BALCAO') {
-        num = prompt("Digite o número da comanda para lançar os itens:") || '';
-        if (!num) return;
-        setCommandNumber(num);
-        currentType = 'COMANDA';
-        setOrderType('COMANDA');
+        if (isCommandsEnabled) {
+          num = prompt("Digite o número da comanda para lançar os itens:") || '';
+          if (!num) return;
+          setCommandNumber(num);
+          currentType = 'COMANDA';
+          setOrderType('COMANDA');
+        } else if (isTablesEnabled) {
+          num = prompt("Digite o número da mesa para lançar os itens:") || '';
+          if (!num) return;
+          setCommandNumber(num);
+          currentType = 'MESA';
+          setOrderType('MESA');
+        } else {
+          return;
+        }
     } else if (currentType === 'MESA' || currentType === 'COMANDA') {
         if (!num) {
-            num = prompt("Digite o número da comanda/mesa para lançar os itens:") || '';
+            num = prompt(`Digite o número da ${currentType === 'MESA' ? 'mesa' : 'comanda'} para lançar os itens:`) || '';
             if (!num) return;
             setCommandNumber(num);
         }
@@ -2211,11 +2237,11 @@ export default function POS({ storeId, user, settings, orders, products: propPro
           break;
         case 'F6':
           e.preventDefault();
-          lookupOrdersList('COMANDA');
+          if (isCommandsEnabled) lookupOrdersList('COMANDA');
           break;
         case 'F7':
           e.preventDefault();
-          lookupOrdersList('MESA');
+          if (isTablesEnabled) lookupOrdersList('MESA');
           break;
         case 'F8':
           e.preventDefault();
@@ -2227,14 +2253,14 @@ export default function POS({ storeId, user, settings, orders, products: propPro
           break;
         case 'F10':
           e.preventDefault();
-          if (cart.length > 0) handleSaveToCommand();
+          if (cart.length > 0 && (isCommandsEnabled || isTablesEnabled)) handleSaveToCommand();
           break;
       }
     };
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [cart, isCheckoutOpen, showDeliveryModal, weightModal.isOpen, complementsProduct, lookupOrdersList, handleSaveToCommand, setSearch, setIsCheckoutOpen, setShowDeliveryModal, setWeightModal, setComplementsProduct]);
+  }, [cart, isCheckoutOpen, showDeliveryModal, weightModal.isOpen, complementsProduct, lookupOrdersList, handleSaveToCommand, setSearch, setIsCheckoutOpen, setShowDeliveryModal, setWeightModal, setComplementsProduct, isCommandsEnabled, isTablesEnabled]);
 
   const ProductSkeleton = () => (
     <div className="bg-white p-2 rounded-xl shadow-sm border border-gray-100 flex flex-col h-full animate-pulse">
@@ -3657,11 +3683,11 @@ export default function POS({ storeId, user, settings, orders, products: propPro
           <div className="hidden lg:flex items-center gap-3 text-[10px] font-bold uppercase tracking-wider overflow-x-auto no-scrollbar" style={{ color: settings.primaryColor ? 'rgba(255,255,255,0.6)' : '#9ca3af' }}>
             <div className="flex items-center gap-1 shrink-0"><kbd className="bg-black/10 px-1.5 py-0.5 rounded border border-white/10 shrink-0">F2</kbd> Buscar</div>
             <div className="flex items-center gap-1 shrink-0"><kbd className="bg-black/10 px-1.5 py-0.5 rounded border border-white/10 shrink-0">F4</kbd> Checkout</div>
-            <div className="flex items-center gap-1 shrink-0"><kbd className="bg-black/10 px-1.5 py-0.5 rounded border border-white/10 shrink-0">F6</kbd> Comanda</div>
-            <div className="flex items-center gap-1 shrink-0"><kbd className="bg-black/10 px-1.5 py-0.5 rounded border border-white/10 shrink-0">F7</kbd> Mesa</div>
+            {isCommandsEnabled && <div className="flex items-center gap-1 shrink-0"><kbd className="bg-black/10 px-1.5 py-0.5 rounded border border-white/10 shrink-0">F6</kbd> Comanda</div>}
+            {isTablesEnabled && <div className="flex items-center gap-1 shrink-0"><kbd className="bg-black/10 px-1.5 py-0.5 rounded border border-white/10 shrink-0">F7</kbd> Mesa</div>}
             <div className="flex items-center gap-1 shrink-0"><kbd className="bg-black/10 px-1.5 py-0.5 rounded border border-white/10 shrink-0">F8</kbd> Entrega</div>
             <div className="flex items-center gap-1 shrink-0"><kbd className="bg-black/10 px-1.5 py-0.5 rounded border border-white/10 shrink-0">F9</kbd> Retirada / Viagem</div>
-            <div className="flex items-center gap-1 shrink-0"><kbd className="bg-black/10 px-1.5 py-0.5 rounded border border-white/10 shrink-0">F10</kbd> Lançar</div>
+            {(isCommandsEnabled || isTablesEnabled) && <div className="flex items-center gap-1 shrink-0"><kbd className="bg-black/10 px-1.5 py-0.5 rounded border border-white/10 shrink-0">F10</kbd> Lançar</div>}
             <div className="flex items-center gap-1 shrink-0"><kbd className="bg-black/10 px-1.5 py-0.5 rounded border border-white/10 shrink-0">ESC</kbd> Limpar</div>
           </div>
         </header>
@@ -3919,40 +3945,44 @@ export default function POS({ storeId, user, settings, orders, products: propPro
             )}
           </div>
           <div className="flex gap-2 overflow-x-auto no-scrollbar w-full">
-              <button 
-                onClick={() => lookupOrdersList('COMANDA')}
-                disabled={isLookingUpCommand}
-                title="Lista de Comandas"
-                className="relative flex-1 p-2 bg-blue-50 text-blue-600 rounded-lg hover:bg-blue-100 transition-colors flex items-center justify-center gap-1.5 text-xs font-bold whitespace-nowrap"
-                style={{
-                    backgroundColor: settings.primaryColor ? `${settings.primaryColor}20` : undefined,
-                    color: settings.primaryColor || undefined
-                }}
-              >
-                {newOrdersCount.COMANDA > 0 && (
-                  <span className="absolute -top-1 -right-1 flex h-3 w-3">
-                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75"></span>
-                    <span className="relative inline-flex rounded-full h-3 w-3 bg-red-500 border border-white"></span>
-                  </span>
-                )}
-                {isLookingUpCommand ? <Loader2 className="animate-spin" size={16} /> : <Tag size={16} />}
-                <span>Comanda</span>
-              </button>
-              <button 
-                onClick={() => lookupOrdersList('MESA')}
-                disabled={isLookingUpCommand}
-                title="Lista de Mesas"
-                className="relative flex-1 p-2 bg-orange-50 text-orange-600 rounded-lg hover:bg-orange-100 transition-colors flex items-center justify-center gap-1.5 text-xs font-bold whitespace-nowrap"
-              >
-                {newOrdersCount.MESA > 0 && (
-                  <span className="absolute -top-1 -right-1 flex h-3 w-3">
-                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75"></span>
-                    <span className="relative inline-flex rounded-full h-3 w-3 bg-red-500 border border-white"></span>
-                  </span>
-                )}
-                {isLookingUpCommand ? <Loader2 className="animate-spin" size={16} /> : <Hash size={16} />}
-                <span>Mesa</span>
-              </button>
+              {isCommandsEnabled && (
+                <button 
+                  onClick={() => lookupOrdersList('COMANDA')}
+                  disabled={isLookingUpCommand}
+                  title="Lista de Comandas"
+                  className="relative flex-1 p-2 bg-blue-50 text-blue-600 rounded-lg hover:bg-blue-100 transition-colors flex items-center justify-center gap-1.5 text-xs font-bold whitespace-nowrap"
+                  style={{
+                      backgroundColor: settings.primaryColor ? `${settings.primaryColor}20` : undefined,
+                      color: settings.primaryColor || undefined
+                  }}
+                >
+                  {newOrdersCount.COMANDA > 0 && (
+                    <span className="absolute -top-1 -right-1 flex h-3 w-3">
+                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75"></span>
+                      <span className="relative inline-flex rounded-full h-3 w-3 bg-red-500 border border-white"></span>
+                    </span>
+                  )}
+                  {isLookingUpCommand ? <Loader2 className="animate-spin" size={16} /> : <Tag size={16} />}
+                  <span>Comanda</span>
+                </button>
+              )}
+              {isTablesEnabled && (
+                <button 
+                  onClick={() => lookupOrdersList('MESA')}
+                  disabled={isLookingUpCommand}
+                  title="Lista de Mesas"
+                  className="relative flex-1 p-2 bg-orange-50 text-orange-600 rounded-lg hover:bg-orange-100 transition-colors flex items-center justify-center gap-1.5 text-xs font-bold whitespace-nowrap"
+                >
+                  {newOrdersCount.MESA > 0 && (
+                    <span className="absolute -top-1 -right-1 flex h-3 w-3">
+                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75"></span>
+                      <span className="relative inline-flex rounded-full h-3 w-3 bg-red-500 border border-white"></span>
+                    </span>
+                  )}
+                  {isLookingUpCommand ? <Loader2 className="animate-spin" size={16} /> : <Hash size={16} />}
+                  <span>Mesa</span>
+                </button>
+              )}
               <button 
                 onClick={() => lookupOrdersList('ENTREGA')}
                 disabled={isLookingUpCommand}
@@ -4144,15 +4174,17 @@ export default function POS({ storeId, user, settings, orders, products: propPro
                         <Printer size={20} />
                         <span className="hidden sm:inline">Orçamento</span>
                     </button>
-                    <button 
-                        onClick={handleSaveToCommand}
-                        disabled={isProcessing}
-                        className="flex-1 min-w-[100px] py-3 md:py-4 bg-blue-600 text-white rounded-xl font-bold text-sm md:text-lg shadow-lg hover:bg-blue-700 active:scale-95 transition-all disabled:opacity-50 flex items-center justify-center gap-1 md:gap-2"
-                        style={{ backgroundColor: settings.primaryColor || '#2563eb' }}
-                    >
-                        <Tag size={20} />
-                        Lançar
-                    </button>
+                    {(isCommandsEnabled || isTablesEnabled) && (
+                      <button 
+                          onClick={handleSaveToCommand}
+                          disabled={isProcessing}
+                          className="flex-1 min-w-[100px] py-3 md:py-4 bg-blue-600 text-white rounded-xl font-bold text-sm md:text-lg shadow-lg hover:bg-blue-700 active:scale-95 transition-all disabled:opacity-50 flex items-center justify-center gap-1 md:gap-2"
+                          style={{ backgroundColor: settings.primaryColor || '#2563eb' }}
+                      >
+                          <Tag size={20} />
+                          Lançar
+                      </button>
+                    )}
                 </>
             )}
             <button 
@@ -4302,18 +4334,22 @@ export default function POS({ storeId, user, settings, orders, products: propPro
                 >
                     Entrega
                 </button>
-                <button 
-                    onClick={() => setOrderType('COMANDA')}
-                    className={`flex-1 py-4 font-bold text-sm uppercase tracking-wider ${orderType === 'COMANDA' ? 'bg-white text-blue-600 border-b-2 border-blue-600' : 'bg-gray-50 text-gray-400'}`}
-                >
-                    Comanda
-                </button>
-                <button 
-                    onClick={() => setOrderType('MESA')}
-                    className={`flex-1 py-4 font-bold text-sm uppercase tracking-wider ${orderType === 'MESA' ? 'bg-white text-blue-600 border-b-2 border-blue-600' : 'bg-gray-50 text-gray-400'}`}
-                >
-                    Mesa
-                </button>
+                {isCommandsEnabled && (
+                  <button 
+                      onClick={() => setOrderType('COMANDA')}
+                      className={`flex-1 py-4 font-bold text-sm uppercase tracking-wider ${orderType === 'COMANDA' ? 'bg-white text-blue-600 border-b-2 border-blue-600' : 'bg-gray-50 text-gray-400'}`}
+                  >
+                      Comanda
+                  </button>
+                )}
+                {isTablesEnabled && (
+                  <button 
+                      onClick={() => setOrderType('MESA')}
+                      className={`flex-1 py-4 font-bold text-sm uppercase tracking-wider ${orderType === 'MESA' ? 'bg-white text-blue-600 border-b-2 border-blue-600' : 'bg-gray-50 text-gray-400'}`}
+                  >
+                      Mesa
+                  </button>
+                )}
             </div>
 
             <div className="p-6 overflow-y-auto space-y-6 flex-1">

@@ -967,7 +967,9 @@ const AdminDashboard: React.FC<Props> = ({ orders, products, settings, storeId, 
                 <div className="bg-white p-6 rounded-[2.5rem] flex flex-col items-center mb-6 shadow-2xl relative">
                     <div className="flex gap-2 w-full mb-4">
                        <button onClick={() => setQrMode('geral')} className={`flex-1 text-[9px] font-bold py-2 rounded-xl transition-all ${qrMode === 'geral' ? 'bg-primary text-white shadow' : 'bg-gray-100 text-gray-500'}`}>Geral</button>
-                       <button onClick={() => setQrMode('local')} className={`flex-1 text-[9px] font-bold py-2 rounded-xl transition-all ${qrMode === 'local' ? 'bg-primary text-white shadow' : 'bg-gray-100 text-gray-500'}`}>Interno</button>
+                       {(settings.isTableOrderActive !== false || settings.isCommandOrderActive !== false) && (
+                         <button onClick={() => setQrMode('local')} className={`flex-1 text-[9px] font-bold py-2 rounded-xl transition-all ${qrMode === 'local' ? 'bg-primary text-white shadow' : 'bg-gray-100 text-gray-500'}`}>Interno</button>
+                       )}
                        <button onClick={() => setQrMode('externo')} className={`flex-1 text-[9px] font-bold py-2 rounded-xl transition-all ${qrMode === 'externo' ? 'bg-primary text-white shadow' : 'bg-gray-100 text-gray-500'}`}>Externo</button>
                     </div>
 
@@ -1029,16 +1031,26 @@ const AdminDashboard: React.FC<Props> = ({ orders, products, settings, storeId, 
                         </div>
                         {copiedLink !== 'geral' && <ChevronDown size={16} className="-rotate-90 opacity-20" />}
                     </button>
-                    <button 
-                        onClick={() => handleCopyLink('local', '&modo=local')}
-                        className="w-full flex items-center justify-between p-4 bg-white/10 hover:bg-white/20 rounded-2xl border border-white/10 transition-all group"
-                    >
-                        <div className="flex items-center gap-3">
-                            {copiedLink === 'local' ? <Check size={18} className="text-green-400" /> : <Copy size={18} className="text-secondary" />}
-                            <span className="text-xs font-bold">{copiedLink === 'local' ? 'Copiado!' : 'Copiar Link Atendimento Local (Mesas/Comandas)'}</span>
-                        </div>
-                        {copiedLink !== 'local' && <ChevronDown size={16} className="-rotate-90 opacity-20" />}
-                    </button>
+                    {(settings.isTableOrderActive !== false || settings.isCommandOrderActive !== false) && (
+                      <button 
+                          onClick={() => handleCopyLink('local', '&modo=local')}
+                          className="w-full flex items-center justify-between p-4 bg-white/10 hover:bg-white/20 rounded-2xl border border-white/10 transition-all group"
+                      >
+                          <div className="flex items-center gap-3">
+                              {copiedLink === 'local' ? <Check size={18} className="text-green-400" /> : <Copy size={18} className="text-secondary" />}
+                              <span className="text-xs font-bold">
+                                {copiedLink === 'local'
+                                  ? 'Copiado!'
+                                  : settings.isTableOrderActive !== false && settings.isCommandOrderActive !== false
+                                    ? 'Copiar Link Atendimento Local (Mesas/Comandas)'
+                                    : settings.isTableOrderActive !== false
+                                      ? 'Copiar Link Atendimento Local (Mesas)'
+                                      : 'Copiar Link Atendimento Local (Comandas)'}
+                              </span>
+                          </div>
+                          {copiedLink !== 'local' && <ChevronDown size={16} className="-rotate-90 opacity-20" />}
+                      </button>
+                    )}
                     <button 
                         onClick={() => handleCopyLink('externo', '&modo=externo')}
                         className="w-full flex items-center justify-between p-4 bg-white/10 hover:bg-white/20 rounded-2xl border border-white/10 transition-all group"

@@ -81,11 +81,13 @@ const StoreSettingsPage: React.FC<Props> = ({ settings, products, onSave, storeI
   const [localSettings, setLocalSettings] = useState<StoreSettings>(settings);
   const [activeTab, setActiveTab] = useState<'geral' | 'canais_pagamentos' | 'regras' | 'visual' | 'dados'>('geral');
   const [isSaving, setIsSaving] = useState(false);
+  const [isSavingModule, setIsSavingModule] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const [isImporting, setIsImporting] = useState(false);
   const [showSuccess, setShowSuccess] = useState(false);
   const [productSearch, setProductSearch] = useState('');
   const [cashbackProductSearch, setCashbackProductSearch] = useState('');
+  const lastSavedSettingsRef = useRef<StoreSettings>(settings);
 
   // States para edição de prêmios da Roleta
   const [editingPrizeId, setEditingPrizeId] = useState<string | null>(null);
@@ -188,7 +190,17 @@ const StoreSettingsPage: React.FC<Props> = ({ settings, products, onSave, storeI
   ];
 
   useEffect(() => {
-    setLocalSettings(settings);
+    const prevExternal = lastSavedSettingsRef.current;
+    lastSavedSettingsRef.current = settings;
+    setLocalSettings(prevLocal => {
+      const onlyShiftOpenChanged =
+        prevExternal.isStoreOpen !== settings.isStoreOpen &&
+        JSON.stringify({ ...prevExternal, isStoreOpen: settings.isStoreOpen }) === JSON.stringify(settings);
+      if (onlyShiftOpenChanged) {
+        return { ...prevLocal, isStoreOpen: settings.isStoreOpen };
+      }
+      return settings;
+    });
   }, [settings]);
 
   const handleCepLookup = async (cepValue: string) => {
@@ -321,6 +333,7 @@ const StoreSettingsPage: React.FC<Props> = ({ settings, products, onSave, storeI
     setIsSaving(true);
     try {
       await onSave(localSettings);
+      lastSavedSettingsRef.current = localSettings;
       setShowSuccess(true);
       setTimeout(() => setShowSuccess(false), 3000);
     } catch (error) {
@@ -328,6 +341,26 @@ const StoreSettingsPage: React.FC<Props> = ({ settings, products, onSave, storeI
       alert("Erro ao salvar as configurações.");
     } finally {
       setIsSaving(false);
+    }
+  };
+
+  const handleToggleModule = async (patch: Partial<StoreSettings>) => {
+    const previous = localSettings;
+    const next = { ...localSettings, ...patch };
+    setLocalSettings(next);
+    if (isSavingModule || isSaving) return;
+    setIsSavingModule(true);
+    try {
+      await onSave(next);
+      lastSavedSettingsRef.current = next;
+      setShowSuccess(true);
+      setTimeout(() => setShowSuccess(false), 2500);
+    } catch (error) {
+      console.error("Erro ao atualizar módulo:", error);
+      setLocalSettings(previous);
+      alert("Erro ao salvar alteração do módulo. Tente novamente.");
+    } finally {
+      setIsSavingModule(false);
     }
   };
 
@@ -659,11 +692,16 @@ const StoreSettingsPage: React.FC<Props> = ({ settings, products, onSave, storeI
                     <div className="flex items-center justify-between">
                         <div className="flex items-center gap-2">
                             <Utensils size={16} className="text-orange-500" />
-                            <span className="text-xs font-bold text-gray-600">Módulo Mesas</span>
+                            <div>
+                              <span className="text-xs font-bold text-gray-600 block">Módulo Mesas</span>
+                              <span className="text-[10px] text-gray-400 block">
+                                {localSettings.isTableOrderActive !== false ? 'Visível no Atendimento, PDV e Cardápio' : 'Desativado (oculto em todo o app)'}
+                              </span>
+                            </div>
                         </div>
-                        <Switch checked={localSettings.isTableOrderActive} onChange={(v) => setLocalSettings({...localSettings, isTableOrderActive: v})} />
+                        <Switch checked={localSettings.isTableOrderActive !== false} onChange={(v) => handleToggleModule({ isTableOrderActive: v })} />
                     </div>
-                    {localSettings.isTableOrderActive && (
+                    {localSettings.isTableOrderActive !== false && (
                         <div className="flex items-center justify-between mt-2 pt-2 border-t border-gray-200">
                             <span className="text-xs text-gray-500">Quantidade de Mesas</span>
                             <input
@@ -680,9 +718,14 @@ const StoreSettingsPage: React.FC<Props> = ({ settings, products, onSave, storeI
                 <div className="flex items-center justify-between p-3 bg-gray-50 rounded-xl">
                     <div className="flex items-center gap-2">
                         <Tag size={16} className="text-purple-500" />
-                        <span className="text-xs font-bold text-gray-600">Módulo Comandas</span>
+                        <div>
+                          <span className="text-xs font-bold text-gray-600 block">Módulo Comandas</span>
+                          <span className="text-[10px] text-gray-400 block">
+                            {localSettings.isCommandOrderActive !== false ? 'Visível no Atendimento, PDV e Cardápio' : 'Desativado (oculto em todo o app)'}
+                          </span>
+                        </div>
                     </div>
-                    <Switch checked={localSettings.isCommandOrderActive ?? true} onChange={(v) => setLocalSettings({...localSettings, isCommandOrderActive: v})} />
+                    <Switch checked={localSettings.isCommandOrderActive !== false} onChange={(v) => handleToggleModule({ isCommandOrderActive: v })} />
                 </div>
             </div>
 

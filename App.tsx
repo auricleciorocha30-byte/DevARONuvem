@@ -1217,7 +1217,7 @@ function StoreContext() {
 
   const handleUpdateSettings = async (newSettings: StoreSettings) => {
     if (currentStore) {
-      await supabase.from('store_profiles').eq('id', currentStore.id).update({ 
+      const { error } = await supabase.from('store_profiles').eq('id', currentStore.id).update({ 
         settings: JSON.stringify(newSettings),
         logoUrl: newSettings.logoUrl,
         bannerUrl: newSettings.bannerUrl,
@@ -1225,6 +1225,9 @@ function StoreContext() {
         address: newSettings.address,
         whatsapp: newSettings.whatsapp
       });
+      if (error) {
+        throw error;
+      }
       const updatedStore = { 
         ...currentStore, 
         settings: newSettings,
@@ -1371,7 +1374,7 @@ function StoreContext() {
       } />
       <Route path="/cozinha" element={
         adminUser && (adminUser.role === 'ATENDENTE' || adminUser.role === 'GERENTE') && adminUser.store_id === currentStore?.id ? (
-          <KitchenBoard orders={orders} updateStatus={updateOrderStatus} />
+          <KitchenBoard orders={orders} updateStatus={updateOrderStatus} settings={settings} />
         ) : (
           <Navigate to={`${loginRedirect}&target=/cozinha`} replace />
         )

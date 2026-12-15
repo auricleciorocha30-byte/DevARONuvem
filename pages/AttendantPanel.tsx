@@ -55,8 +55,14 @@ const AttendantPanel: React.FC<Props> = ({ adminUser, onSelectTable, orders, set
     title: '',
     onSuccess: () => {}
   });
+  const isTablesEnabled = settings.isTableOrderActive !== false;
+  const isCommandsEnabled = settings.isCommandOrderActive !== false;
+  const isSaloonModuleEnabled = isTablesEnabled || isCommandsEnabled;
+
   const [selectedTableModal, setSelectedTableModal] = useState<{id: string, type: 'MESA' | 'COMANDA'} | null>(null);
-  const [activeTab, setActiveTab] = useState<'MAPA' | 'PEDIDOS'>('MAPA');
+  const [activeTab, setActiveTab] = useState<'MAPA' | 'PEDIDOS'>(() =>
+    (settings.isTableOrderActive === false && settings.isCommandOrderActive === false) ? 'PEDIDOS' : 'MAPA'
+  );
   const [printOrder, setPrintOrder] = useState<any | null>(null);
   const [isUpdating, setIsUpdating] = useState<string | null>(null);
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
@@ -97,6 +103,12 @@ const AttendantPanel: React.FC<Props> = ({ adminUser, onSelectTable, orders, set
       setAttendantApplyFee(true);
     }
   }, [paymentModalData]);
+
+  useEffect(() => {
+    if (!isSaloonModuleEnabled && activeTab === 'MAPA') {
+      setActiveTab('PEDIDOS');
+    }
+  }, [isSaloonModuleEnabled, activeTab]);
   
   const tables = Array.from({ length: settings.tableCount || 30 }, (_, i) => (i + 1).toString());
 
@@ -524,9 +536,11 @@ const AttendantPanel: React.FC<Props> = ({ adminUser, onSelectTable, orders, set
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <InstallPrompt appType="atendente" />
-            <button onClick={() => handleQuickOrder('COMANDA')} className="flex items-center gap-2 px-3.5 py-3 bg-white/10 rounded-2xl hover:bg-white/20 font-bold text-xs active:scale-95 transition-all">
-              <Tag size={17} /> Comanda
-            </button>
+            {isCommandsEnabled && (
+              <button onClick={() => handleQuickOrder('COMANDA')} className="flex items-center gap-2 px-3.5 py-3 bg-white/10 rounded-2xl hover:bg-white/20 font-bold text-xs active:scale-95 transition-all">
+                <Tag size={17} /> Comanda
+              </button>
+            )}
             <button onClick={() => handleQuickOrder('BALCAO')} className="flex items-center gap-2 px-3.5 py-3 bg-blue-500/20 border border-blue-400/30 rounded-2xl hover:bg-blue-500/30 font-bold text-xs active:scale-95 transition-all">
               <ShoppingBag size={17} /> Viagem
             </button>
@@ -552,29 +566,32 @@ const AttendantPanel: React.FC<Props> = ({ adminUser, onSelectTable, orders, set
           </div>
         </header>
 
-        <div className="flex bg-white/5 p-1.5 rounded-[2rem] border border-white/10">
-          <button 
-            onClick={() => setActiveTab('MAPA')} 
-            className={`flex-1 py-4 rounded-[1.5rem] font-black text-[10px] uppercase tracking-[0.2em] transition-all ${activeTab === 'MAPA' ? 'bg-secondary text-white shadow-lg' : 'text-white/30 hover:text-white/60'}`}
-          >
-            Mapa de Mesas
-          </button>
-          <button 
-            onClick={() => setActiveTab('PEDIDOS')} 
-            className={`relative flex-1 py-4 rounded-[1.5rem] font-black text-[10px] uppercase tracking-[0.2em] transition-all flex items-center justify-center gap-2 ${activeTab === 'PEDIDOS' ? 'bg-secondary text-white shadow-lg' : 'text-white/30 hover:text-white/60'}`}
-          >
-            Pedidos Ativos
-            {newBalcaoEntregaOrders.length > 0 && (
-              <span className="absolute top-2 right-4 flex h-3 w-3">
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75"></span>
-                <span className="relative inline-flex rounded-full h-3 w-3 bg-red-500"></span>
-              </span>
-            )}
-          </button>
-        </div>
+        {isSaloonModuleEnabled && (
+          <div className="flex bg-white/5 p-1.5 rounded-[2rem] border border-white/10">
+            <button 
+              onClick={() => setActiveTab('MAPA')} 
+              className={`flex-1 py-4 rounded-[1.5rem] font-black text-[10px] uppercase tracking-[0.2em] transition-all ${activeTab === 'MAPA' ? 'bg-secondary text-white shadow-lg' : 'text-white/30 hover:text-white/60'}`}
+            >
+              {isTablesEnabled ? 'Mapa de Mesas' : 'Comandas'}
+            </button>
+            <button 
+              onClick={() => setActiveTab('PEDIDOS')} 
+              className={`relative flex-1 py-4 rounded-[1.5rem] font-black text-[10px] uppercase tracking-[0.2em] transition-all flex items-center justify-center gap-2 ${activeTab === 'PEDIDOS' ? 'bg-secondary text-white shadow-lg' : 'text-white/30 hover:text-white/60'}`}
+            >
+              Pedidos Ativos
+              {newBalcaoEntregaOrders.length > 0 && (
+                <span className="absolute top-2 right-4 flex h-3 w-3">
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75"></span>
+                  <span className="relative inline-flex rounded-full h-3 w-3 bg-red-500"></span>
+                </span>
+              )}
+            </button>
+          </div>
+        )}
 
-        {activeTab === 'MAPA' ? (
+        {activeTab === 'MAPA' && isSaloonModuleEnabled ? (
           <>
+          {isTablesEnabled && (
           <div className="grid grid-cols-4 sm:grid-cols-5 md:grid-cols-6 lg:grid-cols-10 gap-2 animate-fade-in">
             {tables.map(num => {
               const occ = occupiedTables.get(num);
@@ -605,33 +622,51 @@ const AttendantPanel: React.FC<Props> = ({ adminUser, onSelectTable, orders, set
               );
             })}
           </div>
+          )}
 
-          {activeCommands.size > 0 && (
-            <div className="mt-8 pt-6 border-t border-white/10">
-              <h3 className="text-white/50 font-bold uppercase tracking-widest text-xs mb-4 flex items-center gap-2"><Tag size={14}/> Comandas Ativas</h3>
-              <div className="grid grid-cols-4 sm:grid-cols-5 md:grid-cols-6 lg:grid-cols-10 gap-2 animate-fade-in">
-                {Array.from(activeCommands.entries()).map(([num, occ]) => (
-                  <button 
-                    key={`cmd-${num}`} 
-                    onClick={() => handleResourceClick(num, 'COMANDA')} 
-                    className={`relative rounded-2xl p-2.5 text-left border flex flex-col justify-between transition-all active:scale-95 shadow-sm overflow-hidden h-[80px] md:h-[90px] ${
-                      occ.status === 'PRONTO' 
-                        ? 'bg-green-500 border-green-400 shadow-green-500/20' 
-                        : 'bg-purple-500 border-purple-400 shadow-purple-500/20'
-                    }`}
+          {isCommandsEnabled && (activeCommands.size > 0 || !isTablesEnabled) && (
+            <div className={isTablesEnabled ? 'mt-8 pt-6 border-t border-white/10' : ''}>
+              <div className="flex items-center justify-between mb-4">
+                <h3 className="text-white/50 font-bold uppercase tracking-widest text-xs flex items-center gap-2"><Tag size={14}/> Comandas Ativas</h3>
+                {!isTablesEnabled && (
+                  <button
+                    onClick={() => handleQuickOrder('COMANDA')}
+                    className="px-4 py-2 bg-purple-500 text-white rounded-xl font-bold text-xs hover:bg-purple-600 active:scale-95 transition-all flex items-center gap-1.5"
                   >
-                    <div className="flex justify-between items-start w-full">
-                      <span className="text-xl md:text-2xl font-black text-white block leading-none tracking-tight">{num}</span>
-                      <Tag size={12} className="text-white/60" />
-                    </div>
-                    <div className="mt-auto w-full pt-1">
-                       <span className="inline-block bg-black/20 text-white text-[9px] md:text-[10px] px-1.5 py-0.5 rounded-md font-bold tracking-wide w-full truncate text-center">
-                           R$ {occ.total.toFixed(2)}
-                       </span>
-                    </div>
+                    <PlusCircle size={14} /> Nova Comanda
                   </button>
-                ))}
+                )}
               </div>
+              {activeCommands.size > 0 ? (
+                <div className="grid grid-cols-4 sm:grid-cols-5 md:grid-cols-6 lg:grid-cols-10 gap-2 animate-fade-in">
+                  {Array.from(activeCommands.entries()).map(([num, occ]) => (
+                    <button 
+                      key={`cmd-${num}`} 
+                      onClick={() => handleResourceClick(num, 'COMANDA')} 
+                      className={`relative rounded-2xl p-2.5 text-left border flex flex-col justify-between transition-all active:scale-95 shadow-sm overflow-hidden h-[80px] md:h-[90px] ${
+                        occ.status === 'PRONTO' 
+                          ? 'bg-green-500 border-green-400 shadow-green-500/20' 
+                          : 'bg-purple-500 border-purple-400 shadow-purple-500/20'
+                      }`}
+                    >
+                      <div className="flex justify-between items-start w-full">
+                        <span className="text-xl md:text-2xl font-black text-white block leading-none tracking-tight">{num}</span>
+                        <Tag size={12} className="text-white/60" />
+                      </div>
+                      <div className="mt-auto w-full pt-1">
+                         <span className="inline-block bg-black/20 text-white text-[9px] md:text-[10px] px-1.5 py-0.5 rounded-md font-bold tracking-wide w-full truncate text-center">
+                             R$ {occ.total.toFixed(2)}
+                         </span>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <div className="py-16 text-center text-white/30 bg-white/5 rounded-3xl border border-white/10">
+                  <Tag size={32} className="mx-auto mb-3 opacity-40" />
+                  <p className="text-sm font-bold">Nenhuma comanda aberta no momento.</p>
+                </div>
+              )}
             </div>
           )}
         </>) : (
