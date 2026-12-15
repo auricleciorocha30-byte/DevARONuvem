@@ -283,14 +283,48 @@ function StoreContext() {
     return () => clearInterval(interval);
   }, [settings.shiftAutomation, settings.operatingHours, settings.isStoreOpen, currentStore]);
 
+  const saveStoreProfileCache = useCallback((slugKey: string, profile: StoreProfile) => {
+    const key = `store_profile_${slugKey.toLowerCase()}`;
+    const payload = JSON.stringify(profile);
+    try {
+      localStorage.setItem(key, payload);
+      return;
+    } catch {
+      try {
+        // Evict stale profiles for other slugs and heavy order cache to free space on mobile
+        const keysToRemove: string[] = [];
+        for (let i = 0; i < localStorage.length; i++) {
+          const k = localStorage.key(i);
+          if (k && k.startsWith('store_profile_') && k !== key) {
+            keysToRemove.push(k);
+          }
+        }
+        keysToRemove.forEach(k => localStorage.removeItem(k));
+        localStorage.removeItem(ORDERS_CACHE_KEY);
+        localStorage.setItem(key, payload);
+      } catch {
+        // Fallback: store lightweight profile without duplicate image strings, or skip silently
+        try {
+          const slimProfile = { ...profile, logoUrl: '', bannerUrl: '' };
+          localStorage.setItem(key, JSON.stringify(slimProfile));
+        } catch {}
+      }
+    }
+  }, []);
+
   const fetchStoreContext = async (slug: string) => {
     setLoadingStore(true);
+    setStoreError(null);
     try {
-      // Normalize slug to lowercase to avoid case-sensitivity issues
-      const normalizedSlug = slug.toLowerCase();
+      // Normalize slug to lowercase and trimmed to avoid whitespace/case-sensitivity issues
+      const rawTrimmedSlug = slug.trim();
+      const normalizedSlug = rawTrimmedSlug.toLowerCase();
 
       // Try to get from cache first if offline or just to show something fast
-      const cachedStore = localStorage.getItem(`store_profile_${normalizedSlug}`);
+      let cachedStore: string | null = null;
+      try {
+        cachedStore = localStorage.getItem(`store_profile_${normalizedSlug}`);
+      } catch {}
       if (cachedStore) {
           try {
               const parsed = JSON.parse(cachedStore);
@@ -329,11 +363,21 @@ function StoreContext() {
 
       console.log(`Fetching store profile for slug: ${normalizedSlug}`);
 
-      const { data, error } = await supabase
+      let { data, error } = await supabase
         .from('store_profiles')
         .select('*')
         .eq('slug', normalizedSlug)
         .maybeSingle();
+
+      if (!error && !data && rawTrimmedSlug !== normalizedSlug) {
+        const fallbackRes = await supabase
+          .from('store_profiles')
+          .select('*')
+          .eq('slug', rawTrimmedSlug)
+          .maybeSingle();
+        data = fallbackRes.data;
+        error = fallbackRes.error;
+      }
 
       if (error) {
           console.error("Error fetching store:", error);
@@ -413,22 +457,26 @@ function StoreContext() {
               console.log("Connecting to dedicated DB for store:", fullStoreData.name);
               (supabase as any).connectToStore(fullStoreData.dbUrl, fullStoreData.dbAuthToken);
               // Run cleanup in background once a day
-              const lastCleanup = localStorage.getItem(`last_cleanup_${fullStoreData.id}`);
-              const today = new Date().toISOString().split('T')[0];
-              if (lastCleanup !== today) {
-                  localStorage.setItem(`last_cleanup_${fullStoreData.id}`, today);
-                  (supabase as any).cleanupOldData(fullStoreData.id, mergedSettings.dataRetentionDays || 40);
-              }
+              try {
+                const lastCleanup = localStorage.getItem(`last_cleanup_${fullStoreData.id}`);
+                const today = new Date().toISOString().split('T')[0];
+                if (lastCleanup !== today) {
+                    localStorage.setItem(`last_cleanup_${fullStoreData.id}`, today);
+                    (supabase as any).cleanupOldData(fullStoreData.id, mergedSettings.dataRetentionDays || 40);
+                }
+              } catch {}
           }
         } else {
           (supabase as any).disconnectStore();
         }
 
-        // Cache store profile
-        localStorage.setItem(`store_profile_${normalizedSlug}`, JSON.stringify(fullStoreData));
-        localStorage.setItem('storeId', fullStoreData.id);
-        localStorage.setItem('last_store_slug', normalizedSlug);
-        localStorage.setItem('storeSlug', normalizedSlug);
+        // Cache store profile safely without crashing on mobile storage quota limits
+        saveStoreProfileCache(normalizedSlug, fullStoreData);
+        try {
+          localStorage.setItem('storeId', fullStoreData.id);
+          localStorage.setItem('last_store_slug', normalizedSlug);
+          localStorage.setItem('storeSlug', normalizedSlug);
+        } catch {}
       }
     } catch (err: any) {
       console.error("Critical error loading store:", err);
@@ -1191,7 +1239,7 @@ function StoreContext() {
       // Update cache so reloads don't use stale data
       const normalizedSlug = currentStore.slug?.toLowerCase();
       if (normalizedSlug) {
-        localStorage.setItem(`store_profile_${normalizedSlug}`, JSON.stringify(updatedStore));
+        saveStoreProfileCache(normalizedSlug, updatedStore);
       }
     }
     setSettings(newSettings);
@@ -1213,12 +1261,12 @@ function StoreContext() {
     setIsBillingModalOpen(false);
     setBillingNow(Date.now());
     if (normalized.slug) {
-      localStorage.setItem(`store_profile_${normalized.slug.toLowerCase()}`, JSON.stringify(normalized));
+      saveStoreProfileCache(normalized.slug.toLowerCase(), normalized);
     }
     if (normalized.dbUrl && normalized.dbAuthToken) {
       (supabase as any).connectToStore(normalized.dbUrl, normalized.dbAuthToken);
     }
-  }, [applyColors, currentStore]);
+  }, [applyColors, currentStore, saveStoreProfileCache]);
 
   const pwaTargetRoute = useMemo(() => {
     try {

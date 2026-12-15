@@ -809,10 +809,8 @@ class TursoBridge {
   async then(onfulfilled?: (value: any) => any, onrejected?: (reason: any) => any) {
     try {
       // Only ensure schema on Main DB or if we are on Main DB
-      // If we are on Store DB, we assume schema exists or we should ensure it there too?
-      // For now, let's just ensure schema on Main DB to be safe for store_profiles
       if (this.tableName === 'store_profiles' || this.tableName === 'ecosystem_billing_config') {
-          await ensureSchema();
+          await ensureSchema().catch(err => console.warn('Non-fatal schema check warning:', err));
       }
       return this.get().then(onfulfilled, onrejected);
     } catch (err) {
@@ -823,7 +821,9 @@ class TursoBridge {
 
   async single() {
     this.limitCount = 1;
-    if (this.tableName === 'store_profiles' || this.tableName === 'ecosystem_billing_config') await ensureSchema();
+    if (this.tableName === 'store_profiles' || this.tableName === 'ecosystem_billing_config') {
+      await ensureSchema().catch(err => console.warn('Non-fatal schema check warning:', err));
+    }
     const { data, error } = await this.get();
     if (error) return { data: null, error };
     if (!data || data.length === 0) return { data: null, error: { message: "Row not found" } };
@@ -832,7 +832,9 @@ class TursoBridge {
 
   async maybeSingle() {
     this.limitCount = 1;
-    if (this.tableName === 'store_profiles' || this.tableName === 'ecosystem_billing_config') await ensureSchema();
+    if (this.tableName === 'store_profiles' || this.tableName === 'ecosystem_billing_config') {
+      await ensureSchema().catch(err => console.warn('Non-fatal schema check warning:', err));
+    }
     const { data, error } = await this.get();
     if (error) return { data: null, error };
     return { data: data && data.length > 0 ? data[0] : null, error: null };

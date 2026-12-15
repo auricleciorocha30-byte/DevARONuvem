@@ -585,6 +585,21 @@ export default function SuperAdminPanel() {
   const handleUpdateProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingStore) return;
+
+    const cleanName = editProfileData.name.trim();
+    const cleanSlug = editProfileData.slug
+      .trim()
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/\s+/g, '-')
+      .replace(/[^a-z0-9-]/g, '');
+
+    if (!cleanSlug) {
+      alert("Informe um Slug (URL) válido com letras minúsculas, números ou hífens.");
+      return;
+    }
+
     setIsSaving(true);
 
     const parsedNextDueAt =
@@ -599,7 +614,7 @@ export default function SuperAdminPanel() {
     
     const updatedSettings = {
         ...editingStore.settings,
-        storeName: editProfileData.name,
+        storeName: cleanName,
         logoUrl: editProfileData.logoUrl,
         address: editProfileData.address,
         whatsapp: editProfileData.whatsapp,
@@ -612,12 +627,13 @@ export default function SuperAdminPanel() {
         billing: normalizedBilling
     };
 
+    const oldSlug = editingStore.slug?.toLowerCase();
     const { error } = await supabase
       .from('store_profiles')
       .eq('id', editingStore.id)
       .update({
-        name: editProfileData.name,
-        slug: editProfileData.slug,
+        name: cleanName,
+        slug: cleanSlug,
         address: editProfileData.address,
         whatsapp: editProfileData.whatsapp,
         logoUrl: editProfileData.logoUrl,
@@ -626,8 +642,23 @@ export default function SuperAdminPanel() {
         dbAuthToken: editProfileData.dbAuthToken
       });
     
-    if (error) alert("Erro ao atualizar perfil");
-    else {
+    if (error) {
+      alert("Erro ao atualizar perfil: " + (error.message || "verifique se o slug já está em uso."));
+    } else {
+      try {
+        if (oldSlug) localStorage.removeItem(`store_profile_${oldSlug}`);
+        localStorage.removeItem(`store_profile_${cleanSlug}`);
+      } catch {}
+      setEditProfileData(prev => ({ ...prev, name: cleanName, slug: cleanSlug }));
+      setEditingStore(prev => prev ? {
+        ...prev,
+        name: cleanName,
+        slug: cleanSlug,
+        address: editProfileData.address,
+        whatsapp: editProfileData.whatsapp,
+        logoUrl: editProfileData.logoUrl,
+        settings: updatedSettings
+      } : null);
       alert("Perfil atualizado com sucesso!");
       fetchStores();
     }
@@ -1051,7 +1082,8 @@ export default function SuperAdminPanel() {
   };
 
   const copyLink = (slug: string) => {
-    const url = `${window.location.origin}/#/cardapio?loja=${slug}`;
+    const clean = encodeURIComponent(slug.trim().toLowerCase());
+    const url = `${window.location.origin}/#/cardapio?loja=${clean}`;
     navigator.clipboard.writeText(url);
     setCopiedId(slug);
     setTimeout(() => setCopiedId(null), 2000);
@@ -1142,7 +1174,25 @@ export default function SuperAdminPanel() {
                         </div>
                         <div className="space-y-2">
                             <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-4">Slug (URL)</label>
-                            <input required type="text" value={editProfileData.slug} onChange={e => setEditProfileData({...editProfileData, slug: e.target.value})} className="w-full px-6 py-4 bg-slate-50 rounded-2xl outline-none font-bold border border-transparent focus:border-slate-200" />
+                            <input
+                              required
+                              type="text"
+                              autoCapitalize="none"
+                              autoCorrect="off"
+                              spellCheck={false}
+                              value={editProfileData.slug}
+                              onChange={e => {
+                                const val = e.target.value
+                                  .toLowerCase()
+                                  .normalize('NFD')
+                                  .replace(/[\u0300-\u036f]/g, '')
+                                  .replace(/\s+/g, '-')
+                                  .replace(/[^a-z0-9-]/g, '');
+                                setEditProfileData({...editProfileData, slug: val});
+                              }}
+                              className="w-full px-6 py-4 bg-slate-50 rounded-2xl outline-none font-bold border border-transparent focus:border-slate-200"
+                            />
+                            <p className="text-[10px] text-slate-400 ml-4">Use apenas letras minúsculas, números e hífens.</p>
                         </div>
                     </div>
                     
@@ -1823,7 +1873,7 @@ export default function SuperAdminPanel() {
                   >
                     {store.isActive ? <Lock size={14} /> : <Unlock size={14} />} {store.isActive ? 'Bloquear' : 'Reativar'}
                   </button>
-                  <a href={`/#/login?loja=${store.slug}`} target="_blank" className="flex items-center justify-center gap-2 py-4 bg-secondary text-primary rounded-2xl font-black text-[10px] uppercase col-span-2 shadow-sm hover:brightness-95" rel="noreferrer">
+                  <a href={`/#/login?loja=${encodeURIComponent(store.slug)}`} target="_blank" className="flex items-center justify-center gap-2 py-4 bg-secondary text-primary rounded-2xl font-black text-[10px] uppercase col-span-2 shadow-sm hover:brightness-95" rel="noreferrer">
                     <LayoutDashboard size={14} /> Acessar Painel ADM
                   </a>
                   <button 

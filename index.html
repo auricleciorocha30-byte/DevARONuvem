@@ -22,11 +22,14 @@
         function getStoreSlugFromLocation() {
           try {
             var urlParams = new URLSearchParams(window.location.search);
-            var loja = urlParams.get('loja') || '';
+            var loja = '';
             var hash = window.location.hash || '';
-            if (!loja && hash.indexOf('?') !== -1) {
+            if (hash.indexOf('?') !== -1) {
               var hashParams = new URLSearchParams(hash.split('?')[1]);
               loja = hashParams.get('loja') || '';
+            }
+            if (!loja) {
+              loja = urlParams.get('loja') || '';
             }
             if (loja) {
               try {
