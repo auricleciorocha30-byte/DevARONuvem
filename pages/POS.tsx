@@ -39,7 +39,9 @@ import {
   Undo2,
   ChevronLeft,
   ChevronRight,
-  Gift
+  Gift,
+  ShieldCheck,
+  Lock
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { Product, Order, OrderItem, StoreSettings, Waitstaff, PaymentMethod, Customer, OrderStatus, CartComplementItem, ComplementCategory } from '../types';
@@ -94,7 +96,7 @@ export default function POS({ storeId, user, settings, orders, products: propPro
     isOpen: boolean;
     title: string;
     actionDescription?: string;
-    onSuccess: () => void;
+    onSuccess: (manager?: { id: string; name: string }) => void;
   }>({
     isOpen: false,
     title: '',
@@ -134,6 +136,26 @@ export default function POS({ storeId, user, settings, orders, products: propPro
     setIsRouletteSpinningPos(false);
     setRoulettePrizeWonPos(null);
     setRouletteDiscountPercentagePos(0);
+  };
+
+  // Estados do Desconto Manual no PDV
+  const [manualDiscountType, setManualDiscountType] = useState<'VALUE' | 'PERCENT'>('VALUE');
+  const [manualDiscountInput, setManualDiscountInput] = useState<string>('');
+  const [manualDiscountReason, setManualDiscountReason] = useState<string>('');
+  const [appliedManualDiscount, setAppliedManualDiscount] = useState<{
+    type: 'VALUE' | 'PERCENT';
+    value: number;
+    reason?: string;
+    authorizedBy?: string;
+  } | null>(null);
+  const [showManualDiscountBox, setShowManualDiscountBox] = useState(false);
+
+  const resetManualDiscountPos = () => {
+    setManualDiscountType('VALUE');
+    setManualDiscountInput('');
+    setManualDiscountReason('');
+    setAppliedManualDiscount(null);
+    setShowManualDiscountBox(false);
   };
   
   const isTablesEnabled = settings.isTableOrderActive !== false;
@@ -471,32 +493,51 @@ export default function POS({ storeId, user, settings, orders, products: propPro
         modalidade_frete: 9,
         local_destino: 1,
         presenca_comprador: 1,
-        items: items.map((item: any, index: number) => {
-          const product = products.find(p => p.id === item.productId);
-          return {
-            numero_item: index + 1,
-            codigo_produto: String(item.productId).substring(0, 60),
-            descricao: item.name,
-            quantidade_comercial: item.quantity,
-            quantidade_tributavel: item.quantity,
-            unidade_comercial: item.isByWeight ? 'KG' : 'UN',
-            unidade_tributavel: item.isByWeight ? 'KG' : 'UN',
-            valor_unitario_comercial: item.price,
-            valor_unitario_tributavel: item.price,
-            valor_bruto: item.price * item.quantity,
-            codigo_barras_comercial: product?.barcode || 'SEM GTIN',
-            codigo_barras_tributavel: product?.barcode || 'SEM GTIN',
-            codigo_ncm: (product?.ncm || '21069090').replace(/\D/g, ''),
-            cfop: product?.cfop || (order.type === 'ENTREGA' ? '5102' : '5102'),
-            icms_origem: 0,
-            icms_situacao_tributaria: product?.icms_situacao_tributaria || '102',
-            ...(settings.focusNfeTaxReformActive ? {
-              ibs_cbs_base_calculo: item.price * item.quantity,
-              cbs_aliquota: Number(settings.focusNfeCbsAliquot ?? 0.90),
-              ibs_aliquota: Number(settings.focusNfeIbsAliquot ?? 0.10)
-            } : {})
-          };
-        }),
+        items: (() => {
+          const itemsSubtotalNfce = items.reduce((s: number, it: any) => s + (Number(it.price || 0) * Number(it.quantity || 0)), 0);
+          const totalDiscountNfce = Math.min(itemsSubtotalNfce, Math.max(0, Number(order.discountAmount || 0)));
+          let distributedDiscount = 0;
+
+          return items.map((item: any, index: number) => {
+            const product = products.find(p => p.id === item.productId);
+            const itemBruto = +(Number(item.price || 0) * Number(item.quantity || 0)).toFixed(2);
+            let itemDiscount = 0;
+            if (totalDiscountNfce > 0 && itemsSubtotalNfce > 0) {
+              if (index === items.length - 1) {
+                itemDiscount = Math.min(itemBruto, Math.max(0, +(totalDiscountNfce - distributedDiscount).toFixed(2)));
+              } else {
+                itemDiscount = Math.min(itemBruto, +((itemBruto / itemsSubtotalNfce) * totalDiscountNfce).toFixed(2));
+                distributedDiscount += itemDiscount;
+              }
+            }
+            const baseCalculo = Math.max(0, +(itemBruto - itemDiscount).toFixed(2));
+
+            return {
+              numero_item: index + 1,
+              codigo_produto: String(item.productId).substring(0, 60),
+              descricao: item.name,
+              quantidade_comercial: item.quantity,
+              quantidade_tributavel: item.quantity,
+              unidade_comercial: item.isByWeight ? 'KG' : 'UN',
+              unidade_tributavel: item.isByWeight ? 'KG' : 'UN',
+              valor_unitario_comercial: item.price,
+              valor_unitario_tributavel: item.price,
+              valor_bruto: itemBruto,
+              ...(itemDiscount > 0 ? { valor_desconto: itemDiscount } : {}),
+              codigo_barras_comercial: product?.barcode || 'SEM GTIN',
+              codigo_barras_tributavel: product?.barcode || 'SEM GTIN',
+              codigo_ncm: (product?.ncm || '21069090').replace(/\D/g, ''),
+              cfop: product?.cfop || (order.type === 'ENTREGA' ? '5102' : '5102'),
+              icms_origem: 0,
+              icms_situacao_tributaria: product?.icms_situacao_tributaria || '102',
+              ...(settings.focusNfeTaxReformActive ? {
+                ibs_cbs_base_calculo: baseCalculo,
+                cbs_aliquota: Number(settings.focusNfeCbsAliquot ?? 0.90),
+                ibs_aliquota: Number(settings.focusNfeIbsAliquot ?? 0.10)
+              } : {})
+            };
+          });
+        })(),
         formas_pagamento: [
           {
             forma_pagamento: order.paymentMethod === 'DINHEIRO' ? '01' : 
@@ -956,6 +997,7 @@ export default function POS({ storeId, user, settings, orders, products: propPro
             setLoadedPayments(mergedPayments);
 
             if (!shouldMerge) {
+                resetManualDiscountPos();
                 setLoadedWaitstaffName(activeOrders[0].waitstaffName || null);
                 if (type === 'MESA' || type === 'COMANDA') {
                     setCommandNumber(cleanNum);
@@ -1168,6 +1210,7 @@ export default function POS({ storeId, user, settings, orders, products: propPro
               } catch (e) {}
           }
       } else {
+          resetManualDiscountPos();
           setLoadedWaitstaffName(order.waitstaffName || null);
           setLoadedServiceFee(order.serviceFee || 0);
           setDeliveryFee(order.deliveryFee || 0);
@@ -1291,7 +1334,7 @@ export default function POS({ storeId, user, settings, orders, products: propPro
 
   // Register Closing
   const [isClosingRegister, setIsClosingRegister] = useState(false);
-  const [dailySales, setDailySales] = useState<{ total: number, byMethod: Record<string, number>, count: number, bleeds: number, estornos?: number, bleedsList?: any[], estornosList?: any[], products: any[] } | null>(null);
+  const [dailySales, setDailySales] = useState<{ total: number, discountsTotal?: number, manualDiscountsTotal?: number, byMethod: Record<string, number>, count: number, bleeds: number, estornos?: number, bleedsList?: any[], estornosList?: any[], products: any[] } | null>(null);
   
   const [isOpeningRegister, setIsOpeningRegister] = useState(false);
   const [initialAmount, setInitialAmount] = useState('');
@@ -1737,7 +1780,16 @@ export default function POS({ storeId, user, settings, orders, products: propPro
   const canFinalizeByMinQuantity = !enforceMinQtyInPos || minQuantityValidation.isValid;
 
   const subtotal = cart.reduce((acc, item) => acc + ((item.price || 0) * (item.quantity || 0)), 0);
-  const rouletteDiscountAmount = rouletteDiscountPercentagePos > 0 ? subtotal * (rouletteDiscountPercentagePos / 100) : 0;
+  const rouletteDiscountAmount = rouletteDiscountPercentagePos > 0 ? +(subtotal * (rouletteDiscountPercentagePos / 100)).toFixed(2) : 0;
+  const maxManualDiscountAvailable = Math.max(0, +(subtotal - rouletteDiscountAmount).toFixed(2));
+  const rawManualDiscountAmount = appliedManualDiscount
+    ? (appliedManualDiscount.type === 'PERCENT'
+        ? +(subtotal * (appliedManualDiscount.value / 100)).toFixed(2)
+        : appliedManualDiscount.value)
+    : 0;
+  const manualDiscountAmount = Math.min(maxManualDiscountAvailable, Math.max(0, +(rawManualDiscountAmount || 0).toFixed(2)));
+  const manualDiscountEffectivePercent = subtotal > 0 ? +((manualDiscountAmount / subtotal) * 100).toFixed(2) : 0;
+  const totalDiscountAmount = +(rouletteDiscountAmount + manualDiscountAmount).toFixed(2);
   const commissionRate = (user && (user.role === 'ATENDENTE' || user.role === 'GERENTE') && settings.waitstaffCommissions?.[user.id]) || 0;
   
   const newItemsSubtotal = cart.reduce((acc, item) => {
@@ -1761,10 +1813,101 @@ export default function POS({ storeId, user, settings, orders, products: propPro
       : 0;
 
   const totalCardFee = payments.reduce((acc, p) => acc + (p.feeAmount || 0), 0);
-  const total = Math.max(0, subtotal - rouletteDiscountAmount) + serviceFee + (orderType === 'ENTREGA' ? (deliveryFee || 0) : 0) + totalCardFee;
+  const total = Math.max(0, +(subtotal - totalDiscountAmount).toFixed(2)) + serviceFee + (orderType === 'ENTREGA' ? (deliveryFee || 0) : 0) + totalCardFee;
   const totalPaid = payments.reduce((acc, p) => acc + (p.amount || 0), 0);
   const remaining = Math.max(0, total - totalPaid);
   const change = Math.max(0, totalPaid - total);
+
+  const isGerenteUser = user.role === 'GERENTE';
+  const canWaitstaffGiveDiscount = !!settings.canWaitstaffGiveDiscount;
+  const waitstaffMaxDiscountPercent = Math.min(100, Math.max(0, Number(settings.waitstaffMaxDiscountPercent ?? 0)));
+
+  const handleApplyManualDiscount = () => {
+    if (subtotal <= 0 || maxManualDiscountAvailable <= 0) {
+      alert('Não há saldo disponível para aplicar desconto neste pedido.');
+      return;
+    }
+
+    const parsed = parseFloat(manualDiscountInput.replace(',', '.'));
+    if (isNaN(parsed) || parsed <= 0) {
+      alert('Informe um valor ou percentual de desconto válido.');
+      return;
+    }
+
+    let prospectiveAmount = 0;
+    if (manualDiscountType === 'PERCENT') {
+      if (parsed > 100) {
+        alert('O desconto percentual não pode ser maior que 100%.');
+        return;
+      }
+      prospectiveAmount = +(subtotal * (parsed / 100)).toFixed(2);
+      if (prospectiveAmount > maxManualDiscountAvailable + 0.001) {
+        alert(`O valor do desconto (${formatCurrency(prospectiveAmount)}) ultrapassa o saldo disponível (${formatCurrency(maxManualDiscountAvailable)}).`);
+        return;
+      }
+    } else {
+      if (parsed > maxManualDiscountAvailable + 0.001) {
+        alert(`O desconto não pode ultrapassar ${formatCurrency(maxManualDiscountAvailable)}.`);
+        return;
+      }
+      prospectiveAmount = +parsed.toFixed(2);
+    }
+
+    const prospectiveEffectivePercent = subtotal > 0 ? +((prospectiveAmount / subtotal) * 100).toFixed(2) : 0;
+    const prospectiveNewTotal = Math.max(0, +(subtotal - rouletteDiscountAmount - prospectiveAmount).toFixed(2)) + serviceFee + (orderType === 'ENTREGA' ? (deliveryFee || 0) : 0) + totalCardFee;
+
+    if (payments.length > 0 && prospectiveNewTotal < totalPaid - 0.01) {
+      alert('Remova os pagamentos já lançados que ultrapassam o novo total antes de aplicar este desconto.');
+      return;
+    }
+
+    const commitDiscount = (authorizedBy?: string) => {
+      setAppliedManualDiscount({
+        type: manualDiscountType,
+        value: +parsed.toFixed(2),
+        reason: manualDiscountReason.trim() || undefined,
+        authorizedBy
+      });
+      setShowManualDiscountBox(false);
+    };
+
+    if (isGerenteUser) {
+      commitDiscount(undefined);
+      return;
+    }
+
+    if (!canWaitstaffGiveDiscount) {
+      setManagerModal({
+        isOpen: true,
+        title: 'Autorizar Desconto Manual no PDV',
+        actionDescription: `Atendente ${user.name} solicitou desconto de ${formatCurrency(prospectiveAmount)} (${prospectiveEffectivePercent.toFixed(1)}%). O desconto direto está bloqueado para atendentes.`,
+        onSuccess: (manager) => {
+          commitDiscount(manager?.name || 'Gerente');
+        }
+      });
+      return;
+    }
+
+    if (prospectiveEffectivePercent > waitstaffMaxDiscountPercent + 0.001) {
+      setManagerModal({
+        isOpen: true,
+        title: 'Autorizar Desconto Acima da Alçada',
+        actionDescription: `Desconto solicitado: ${formatCurrency(prospectiveAmount)} (${prospectiveEffectivePercent.toFixed(1)}%). A alçada permitida para atendentes é de até ${waitstaffMaxDiscountPercent}%.`,
+        onSuccess: (manager) => {
+          commitDiscount(manager?.name || 'Gerente');
+        }
+      });
+      return;
+    }
+
+    commitDiscount(undefined);
+  };
+
+  const handleRemoveManualDiscount = () => {
+    setAppliedManualDiscount(null);
+    setManualDiscountInput('');
+    setManualDiscountReason('');
+  };
 
   useEffect(() => {
     if (isCheckoutOpen) {
@@ -2197,6 +2340,7 @@ export default function POS({ storeId, user, settings, orders, products: propPro
         setLoadedServiceFee(0);
         setCommandNumber('');
         setOrderType('BALCAO'); // Reset to default after saving
+        resetManualDiscountPos();
         alert("Itens lançados na comanda com sucesso!");
     } catch (err: any) {
         alert("Erro ao salvar comanda: " + err.message);
@@ -2307,6 +2451,7 @@ export default function POS({ storeId, user, settings, orders, products: propPro
               originAddress: ''
           });
           setDeliveryFee(0);
+          resetManualDiscountPos();
           alert("Pedido cancelado com sucesso!");
       } catch (err: any) {
           alert("Erro ao cancelar pedido: " + err.message);
@@ -2380,6 +2525,29 @@ export default function POS({ storeId, user, settings, orders, products: propPro
 
     const isGerente = user.role === 'GERENTE';
     const canFinish = isGerente || settings.canWaitstaffFinishOrder;
+    const discountNeedsManagerAuth =
+      manualDiscountAmount > 0 &&
+      !isGerente &&
+      !appliedManualDiscount?.authorizedBy &&
+      (!canWaitstaffGiveDiscount || manualDiscountEffectivePercent > waitstaffMaxDiscountPercent + 0.001);
+
+    if (discountNeedsManagerAuth) {
+      setManagerModal({
+        isOpen: true,
+        title: 'Autorizar Desconto Manual no PDV',
+        actionDescription: `O desconto aplicado (${formatCurrency(manualDiscountAmount)} / ${manualDiscountEffectivePercent.toFixed(1)}%) excede a alçada permitida para atendentes (${canWaitstaffGiveDiscount ? `até ${waitstaffMaxDiscountPercent}%` : 'bloqueado'}).`,
+        onSuccess: (manager) => {
+          const authName = manager?.name || 'Gerente';
+          setAppliedManualDiscount(prev => prev ? { ...prev, authorizedBy: authName } : prev);
+          if (!canFinish) {
+            executeCheckout(authName);
+          } else {
+            executeCheckout(authName);
+          }
+        }
+      });
+      return;
+    }
 
     if (!canFinish) {
       setManagerModal({
@@ -2396,7 +2564,7 @@ export default function POS({ storeId, user, settings, orders, products: propPro
     executeCheckout();
   };
 
-  const executeCheckout = async () => {
+  const executeCheckout = async (overrideDiscountAuthorizer?: string) => {
     if (cart.length === 0) return;
     
     if (loadedCommandIds.length === 0 && ecosystemUsage && settings.maxOrdersPerMonth && ecosystemUsage.ordersThisMonth >= settings.maxOrdersPerMonth) {
@@ -2465,8 +2633,24 @@ export default function POS({ storeId, user, settings, orders, products: propPro
         stockDeducted: true,
         hasReturn: orderType === 'ENTREGA' ? (deliveryDetails.hasReturn ? 1 : 0) : undefined,
         returnStatus: orderType === 'ENTREGA' && deliveryDetails.hasReturn ? 'PENDING' : undefined,
-        couponApplied: rouletteDiscountPercentagePos > 0 ? `Roleta POS: ${rouletteDiscountPercentagePos}% Desconto` : undefined,
-        discountAmount: rouletteDiscountPercentagePos > 0 ? rouletteDiscountAmount : undefined,
+        couponApplied: (() => {
+          const parts: string[] = [];
+          if (rouletteDiscountPercentagePos > 0) {
+            parts.push(`Roleta POS: ${rouletteDiscountPercentagePos}% Desconto`);
+          }
+          if (manualDiscountAmount > 0) {
+            const pctStr = manualDiscountEffectivePercent.toFixed(1).replace(/\.0$/, '');
+            const valStr = formatCurrency(manualDiscountAmount);
+            const authorizer = overrideDiscountAuthorizer || appliedManualDiscount?.authorizedBy;
+            const authPart = authorizer ? ` • Aut: ${authorizer}` : '';
+            const reasonPart = appliedManualDiscount?.reason ? ` • ${appliedManualDiscount.reason}` : '';
+            parts.push(
+              `Desconto Manual PDV (${appliedManualDiscount?.type === 'PERCENT' ? `${appliedManualDiscount.value}% / ${valStr}` : `${valStr} / ${pctStr}%`}${authPart}${reasonPart})`
+            );
+          }
+          return parts.length > 0 ? parts.join(' + ') : undefined;
+        })(),
+        discountAmount: totalDiscountAmount > 0 ? totalDiscountAmount : undefined,
         cardFee: totalCardFee > 0 ? totalCardFee : undefined,
         installments: (finalPayments.find((p: any) => p.installments)?.installments) || 1
       };
@@ -2496,6 +2680,7 @@ export default function POS({ storeId, user, settings, orders, products: propPro
         setIsCheckoutOpen(false);
         setIsProcessing(false);
         resetRoulettePos();
+        resetManualDiscountPos();
         return;
       }
 
@@ -2674,6 +2859,7 @@ export default function POS({ storeId, user, settings, orders, products: propPro
       setCustomerSearchTerm('');
       setIsCheckoutOpen(false);
       resetRoulettePos();
+      resetManualDiscountPos();
 
       setProducts(prev => prev.map(p => {
           const diff = stockUpdates.get(p.id);
@@ -2946,7 +3132,7 @@ export default function POS({ storeId, user, settings, orders, products: propPro
         const [{ data: sessionOrders }, { data: sessionMovements }] = await Promise.all([
           supabase
             .from('orders')
-            .select('id, total, status, paymentMethod, paymentDetails, items, createdAt')
+            .select('id, total, discountAmount, couponApplied, status, paymentMethod, paymentDetails, items, createdAt')
             .eq('store_id', storeId)
             .eq('session_id', sessionId),
           supabase
@@ -2967,7 +3153,7 @@ export default function POS({ storeId, user, settings, orders, products: propPro
         const [{ data: todayOrders }, { data: todayMovements }] = await Promise.all([
           supabase
             .from('orders')
-            .select('id, total, status, paymentMethod, paymentDetails, items, createdAt')
+            .select('id, total, discountAmount, couponApplied, status, paymentMethod, paymentDetails, items, createdAt')
             .eq('store_id', storeId)
             .gte('createdAt', startOfDay),
           supabase
@@ -3003,7 +3189,12 @@ export default function POS({ storeId, user, settings, orders, products: propPro
         }
 
         const orderTotal = order.total || 0;
+        const orderDiscount = Number(order.discountAmount || 0);
         acc.total += orderTotal;
+        acc.discountsTotal += orderDiscount;
+        if (order.couponApplied?.includes('Desconto Manual')) {
+          acc.manualDiscountsTotal += orderDiscount;
+        }
         acc.count += 1;
 
         orderPayments.forEach(p => {
@@ -3032,12 +3223,12 @@ export default function POS({ storeId, user, settings, orders, products: propPro
         });
 
         return acc;
-      }, { total: 0, byMethod: {} as Record<string, number>, count: 0, bleeds: bleedsTotal, estornos: estornosTotal, bleedsList: movements.filter(m => m.type === 'SANGRIA'), estornosList: movements.filter(m => m.type === 'ESTORNO'), products: [] as any[] });
+      }, { total: 0, discountsTotal: 0, manualDiscountsTotal: 0, byMethod: {} as Record<string, number>, count: 0, bleeds: bleedsTotal, estornos: estornosTotal, bleedsList: movements.filter(m => m.type === 'SANGRIA'), estornosList: movements.filter(m => m.type === 'ESTORNO'), products: [] as any[] });
       
       setDailySales(sales);
     } catch (err) {
       console.error(err);
-      setDailySales({ total: 0, byMethod: {}, count: 0, bleeds: 0, estornos: 0, bleedsList: [], estornosList: [], products: [] });
+      setDailySales({ total: 0, discountsTotal: 0, manualDiscountsTotal: 0, byMethod: {}, count: 0, bleeds: 0, estornos: 0, bleedsList: [], estornosList: [], products: [] });
     }
   };
 
@@ -3100,6 +3291,21 @@ export default function POS({ storeId, user, settings, orders, products: propPro
         });
         
         text += "--------------------------------\n";
+        const usbItemsSubtotal = (order.items || []).reduce((acc: number, item: any) => acc + (Number(item.price || 0) * Number(item.quantity || 0)), 0);
+        if (order.discountAmount && order.discountAmount > 0) {
+          const subText = "Subtotal";
+          const subVal = formatCurrency(usbItemsSubtotal);
+          const spacesSub = Math.max(1, 32 - subText.length - subVal.length);
+          text += subText + " ".repeat(spacesSub) + subVal + "\n";
+
+          const discText = "Desconto";
+          const discVal = "-" + formatCurrency(order.discountAmount);
+          const spacesDisc = Math.max(1, 32 - discText.length - discVal.length);
+          text += discText + " ".repeat(spacesDisc) + discVal + "\n";
+          if (order.couponApplied) {
+            text += `${removeAccents(order.couponApplied).substring(0, 32)}\n`;
+          }
+        }
         if (order.serviceFee && order.serviceFee > 0) {
           const feeText = `Comissao (${removeAccents(order.waitstaffName || 'Atendente')})`;
           const feeVal = formatCurrency(order.serviceFee);
@@ -3109,6 +3315,12 @@ export default function POS({ storeId, user, settings, orders, products: propPro
         if (order.deliveryFee && order.deliveryFee > 0) {
           const feeText = "Taxa de Entrega";
           const feeVal = formatCurrency(order.deliveryFee);
+          const spacesFee = Math.max(1, 32 - feeText.length - feeVal.length);
+          text += feeText + " ".repeat(spacesFee) + feeVal + "\n";
+        }
+        if (order.cardFee && order.cardFee > 0) {
+          const feeText = `Taxa Cartao ${order.installments ? `(${order.installments}x)` : ''}`.trim();
+          const feeVal = formatCurrency(order.cardFee);
           const spacesFee = Math.max(1, 32 - feeText.length - feeVal.length);
           text += feeText + " ".repeat(spacesFee) + feeVal + "\n";
         }
@@ -3205,6 +3417,22 @@ export default function POS({ storeId, user, settings, orders, products: propPro
           `).join('') : ''}
         `).join('')}
         <div style="border-top: 2px dashed black; margin: 5px 0;"></div>
+        ${(() => {
+          const htmlItemsSubtotal = (order.items || []).reduce((acc: number, item: any) => acc + (Number(item.price || 0) * Number(item.quantity || 0)), 0);
+          if (!(order.discountAmount && order.discountAmount > 0)) return '';
+          return `
+            <div style="display: flex; justify-content: space-between; color: black !important;">
+              <span>Subtotal</span>
+              <span>${formatCurrency(htmlItemsSubtotal)}</span>
+            </div>
+            <div style="display: flex; justify-content: space-between; color: black !important;">
+              <span>Desconto</span>
+              <span>-${formatCurrency(order.discountAmount)}</span>
+            </div>
+            ${order.couponApplied ? `<div style="font-size: 11px; color: black !important; margin: 1px 0 3px 0;">${order.couponApplied}</div>` : ''}
+            <div style="border-top: 1px dashed black; margin: 5px 0;"></div>
+          `;
+        })()}
         ${order.serviceFee && order.serviceFee > 0 ? `
         <div style="display: flex; justify-content: space-between; color: black !important;">
           <span>Comissao (${order.waitstaffName || 'Atendente'})</span>
@@ -3342,6 +3570,16 @@ export default function POS({ storeId, user, settings, orders, products: propPro
         `).join('')}
       </table>
       <div style="border-top: 2px dashed black; margin: 5px 0;"></div>
+      ${totalDiscountAmount > 0 ? `
+        <div style="display: flex; justify-content: space-between; margin: 2px 0; color: black !important;">
+          <span>Subtotal:</span>
+          <span>${formatCurrency(subtotal)}</span>
+        </div>
+        <div style="display: flex; justify-content: space-between; margin: 2px 0; color: black !important;">
+          <span>Desconto:</span>
+          <span>-${formatCurrency(totalDiscountAmount)}</span>
+        </div>
+      ` : ''}
       <h3 style="text-align: right; margin: 10px 0; font-size: 16px; font-weight: 900; color: black !important;">Total: ${formatCurrency(total)}</h3>
       <div style="border-top: 1px dashed black; margin: 10px 0;"></div>
       <p style="text-align: center; font-size: 11px; margin-top: 10px; font-weight: 900; color: black !important;">Este documento nao e um cupom fiscal.</p>
@@ -3400,6 +3638,7 @@ export default function POS({ storeId, user, settings, orders, products: propPro
         <p style="margin: 2px 0; color: black !important;"><strong>Troco Inicial:</strong> ${formatCurrency(initial)}</p>
         <p style="margin: 2px 0; color: black !important;"><strong>Vendas Totais:</strong> ${dailySales.count}</p>
         <p style="margin: 2px 0; color: black !important;"><strong>Faturamento:</strong> ${formatCurrency(dailySales.total)}</p>
+        ${(dailySales.discountsTotal || 0) > 0 ? `<p style="margin: 2px 0; color: black !important;"><strong>Descontos Concedidos:</strong> -${formatCurrency(dailySales.discountsTotal || 0)}</p>` : ''}
         <div style="border-top: 1px dashed black; margin: 5px 0;"></div>
         <p style="margin: 5px 0; color: black !important;"><strong>Por Metodo:</strong></p>
         ${Object.entries(dailySales.byMethod).map(([method, amount]) => `
@@ -3934,6 +4173,8 @@ export default function POS({ storeId, user, settings, orders, products: propPro
                           setLoadedWaitstaffName(null);
                           setLoadedServiceFee(0);
                           setCommandNumber('');
+                          resetRoulettePos();
+                          resetManualDiscountPos();
                       }
                   }}
                   className="p-2 flex items-center gap-1 bg-red-50 text-red-500 rounded-lg hover:bg-red-100 transition-colors text-xs font-bold"
@@ -4683,6 +4924,12 @@ export default function POS({ storeId, user, settings, orders, products: propPro
                       {/* Card de Total a Pagar */}
                       <div className="text-center p-5 bg-gray-50 rounded-2xl border border-gray-200 flex flex-col justify-center min-h-[140px]">
                         <p className="text-xs text-gray-500 uppercase tracking-widest font-bold">Total a Pagar</p>
+                        {totalDiscountAmount > 0 && (
+                          <div className="text-[11px] font-bold text-gray-500 mt-0.5 space-y-0.5">
+                            <div>Subtotal: {formatCurrency(subtotal)}</div>
+                            <div className="text-emerald-700">Desconto: -{formatCurrency(totalDiscountAmount)}</div>
+                          </div>
+                        )}
                         <p className="text-3xl font-black text-gray-900">{formatCurrency(total)}</p>
                         <p className="text-sm text-red-500 font-extrabold mt-1">Restante: {formatCurrency(remaining)}</p>
                         
@@ -4773,6 +5020,164 @@ export default function POS({ storeId, user, settings, orders, products: propPro
                               </div>
                           )}
                       </div>
+                  </div>
+
+                  {/* Desconto Manual no PDV com Regras de Alçada */}
+                  <div className="bg-amber-50/40 p-3.5 rounded-2xl border border-amber-200/70">
+                    {appliedManualDiscount && manualDiscountAmount > 0 ? (
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex items-center gap-2.5">
+                          <div className="w-9 h-9 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
+                            <Percent size={18} />
+                          </div>
+                          <div>
+                            <p className="text-xs font-black text-emerald-800 uppercase tracking-wide flex items-center gap-1.5">
+                              Desconto Manual Aplicado: -{formatCurrency(manualDiscountAmount)} ({manualDiscountEffectivePercent.toFixed(1).replace(/\.0$/, '')}%)
+                            </p>
+                            <p className="text-[11px] text-gray-600 font-medium">
+                              {appliedManualDiscount.authorizedBy
+                                ? `Autorizado por: ${appliedManualDiscount.authorizedBy}`
+                                : (isGerenteUser ? `Aplicado por Gerente (${user.name})` : `Dentro da alçada (${user.name})`)}
+                              {appliedManualDiscount.reason ? ` • Motivo: ${appliedManualDiscount.reason}` : ''}
+                            </p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={handleRemoveManualDiscount}
+                          className="px-3 py-1.5 bg-red-50 text-red-600 border border-red-200 rounded-xl text-xs font-bold hover:bg-red-100 transition-colors flex items-center gap-1"
+                        >
+                          <Trash2 size={13} /> Remover
+                        </button>
+                      </div>
+                    ) : !showManualDiscountBox ? (
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setShowManualDiscountBox(true)}
+                          className="flex items-center gap-2 text-xs font-black text-amber-900 hover:text-amber-700 transition-colors"
+                        >
+                          <Tag size={15} className="text-amber-600" />
+                          <span>Conceder Desconto Manual</span>
+                        </button>
+                        <span className="text-[10px] font-bold px-2.5 py-1 rounded-lg bg-white border border-amber-200 text-amber-800 flex items-center gap-1">
+                          {isGerenteUser ? (
+                            <>
+                              <ShieldCheck size={12} className="text-emerald-600" />
+                              Alçada: Livre (Gerente)
+                            </>
+                          ) : canWaitstaffGiveDiscount && waitstaffMaxDiscountPercent > 0 ? (
+                            <>
+                              <ShieldCheck size={12} className="text-blue-600" />
+                              Alçada: até {waitstaffMaxDiscountPercent}% (acima exige Gerente)
+                            </>
+                          ) : (
+                            <>
+                              <Lock size={12} className="text-orange-600" />
+                              Exige senha de Gerente
+                            </>
+                          )}
+                        </span>
+                      </div>
+                    ) : (
+                      <div className="space-y-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-black text-amber-900 uppercase tracking-wide flex items-center gap-1.5">
+                            <Tag size={14} className="text-amber-600" /> Desconto Manual no PDV
+                          </span>
+                          <span className="text-[10px] font-bold text-amber-800">
+                            {isGerenteUser
+                              ? 'Alçada livre (Gerente)'
+                              : canWaitstaffGiveDiscount && waitstaffMaxDiscountPercent > 0
+                                ? `Alçada atendente: até ${waitstaffMaxDiscountPercent}%`
+                                : 'Requer senha de Gerente'}
+                          </span>
+                        </div>
+
+                        <div className="flex flex-col sm:flex-row gap-2">
+                          <div className="flex bg-white p-1 rounded-xl border border-amber-200 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => setManualDiscountType('VALUE')}
+                              className={`px-3 py-1.5 rounded-lg text-xs font-black transition-all ${manualDiscountType === 'VALUE' ? 'bg-amber-500 text-white shadow-sm' : 'text-gray-500 hover:text-gray-700'}`}
+                            >
+                              R$
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setManualDiscountType('PERCENT')}
+                              className={`px-3 py-1.5 rounded-lg text-xs font-black transition-all ${manualDiscountType === 'PERCENT' ? 'bg-amber-500 text-white shadow-sm' : 'text-gray-500 hover:text-gray-700'}`}
+                            >
+                              %
+                            </button>
+                          </div>
+
+                          <div className="relative sm:w-36 shrink-0">
+                            <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 font-bold text-xs">
+                              {manualDiscountType === 'VALUE' ? 'R$' : '%'}
+                            </span>
+                            <input
+                              type="number"
+                              min="0"
+                              step="0.01"
+                              value={manualDiscountInput}
+                              onChange={e => setManualDiscountInput(e.target.value)}
+                              placeholder={manualDiscountType === 'VALUE' ? '0,00' : '0'}
+                              className="w-full pl-8 pr-3 py-2 rounded-xl border border-amber-200 font-bold text-sm outline-none focus:ring-2 focus:ring-amber-400 bg-white"
+                            />
+                          </div>
+
+                          <input
+                            type="text"
+                            maxLength={40}
+                            value={manualDiscountReason}
+                            onChange={e => setManualDiscountReason(e.target.value)}
+                            placeholder="Motivo (opcional)"
+                            className="flex-1 px-3 py-2 rounded-xl border border-amber-200 text-xs font-medium outline-none focus:ring-2 focus:ring-amber-400 bg-white"
+                          />
+
+                          <div className="flex gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={handleApplyManualDiscount}
+                              className="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-black transition-colors"
+                            >
+                              Aplicar
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setShowManualDiscountBox(false)}
+                              className="px-3 py-2 bg-white border border-gray-200 text-gray-500 hover:bg-gray-50 rounded-xl text-xs font-bold transition-colors"
+                            >
+                              Cancelar
+                            </button>
+                          </div>
+                        </div>
+
+                        {(() => {
+                          const previewVal = parseFloat(manualDiscountInput.replace(',', '.'));
+                          if (isNaN(previewVal) || previewVal <= 0 || subtotal <= 0) return null;
+                          const previewAmt = Math.min(
+                            maxManualDiscountAvailable,
+                            manualDiscountType === 'PERCENT' ? +(subtotal * (previewVal / 100)).toFixed(2) : +previewVal.toFixed(2)
+                          );
+                          const previewPct = subtotal > 0 ? +((previewAmt / subtotal) * 100).toFixed(1) : 0;
+                          const needsAuth = !isGerenteUser && (!canWaitstaffGiveDiscount || previewPct > waitstaffMaxDiscountPercent + 0.001);
+                          return (
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-bold bg-white px-3 py-1.5 rounded-xl border border-amber-100">
+                              <span className="text-emerald-700">
+                                Desconto calculado: -{formatCurrency(previewAmt)} ({previewPct}%)
+                              </span>
+                              {needsAuth && (
+                                <span className="text-orange-600 flex items-center gap-1">
+                                  <Lock size={11} /> Exigirá senha de Gerente ao aplicar
+                                </span>
+                              )}
+                            </div>
+                          );
+                        })()}
+                      </div>
+                    )}
                   </div>
 
                   {/* Linha 2: Área de Adicionar Pagamento (Largura Total) */}
@@ -5482,6 +5887,12 @@ export default function POS({ storeId, user, settings, orders, products: propPro
                         <span className="font-medium">Total Bruto</span>
                         <span className="font-black text-2xl">{formatCurrency(dailySales.total)}</span>
                     </div>
+                    {(dailySales.discountsTotal || 0) > 0 && (
+                      <div className="flex justify-between items-center p-3 bg-emerald-50 rounded-xl text-emerald-800 border border-emerald-100">
+                          <span className="font-medium text-sm">Descontos Concedidos</span>
+                          <span className="font-bold text-base">-{formatCurrency(dailySales.discountsTotal || 0)}</span>
+                      </div>
+                    )}
                     
                     <div className="border-t pt-4">
                         <p className="text-xs font-bold text-gray-400 uppercase tracking-widest mb-3">Por Método</p>

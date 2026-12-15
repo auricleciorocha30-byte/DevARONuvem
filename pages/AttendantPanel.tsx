@@ -24,25 +24,35 @@ import {
   QrCode,
   AlertTriangle,
   MapPin,
-  Check
+  Check,
+  Edit2,
+  Trash2,
+  Plus,
+  Minus,
+  Search,
+  Save
 } from 'lucide-react';
-import { Order, OrderStatus, Waitstaff, StoreSettings } from '../types';
+import { Order, OrderStatus, Waitstaff, StoreSettings, Product, OrderItem, CartComplementItem, ComplementCategory } from '../types';
 import { getCardFeeRate } from '../lib/formatters';
 import { calculateDistanceDeliveryFee, lookupCep } from '../lib/deliveryFee';
 import InstallPrompt from '../components/InstallPrompt';
 import ManagerPasswordModal from '../components/ManagerPasswordModal';
+import { ComplementsModal } from '../components/ComplementsModal';
 
 interface Props {
   adminUser: Waitstaff | null;
   onSelectTable: (table: string | null) => void;
   orders: Order[];
+  products: Product[];
   settings: StoreSettings;
   updateStatus: (id: string, status: OrderStatus, paymentMethod?: string, paymentDetails?: string) => Promise<void>;
+  updateOrder: (id: string, updates: Partial<Order>) => Promise<void>;
+  deleteOrder: (id: string) => Promise<void>;
   onLogout: () => void;
   isOffline?: boolean;
 }
 
-const AttendantPanel: React.FC<Props> = ({ adminUser, onSelectTable, orders, settings, updateStatus, onLogout, isOffline }) => {
+const AttendantPanel: React.FC<Props> = ({ adminUser, onSelectTable, orders, products, settings, updateStatus, updateOrder, deleteOrder, onLogout, isOffline }) => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const [managerModal, setManagerModal] = useState<{
@@ -93,6 +103,32 @@ const AttendantPanel: React.FC<Props> = ({ adminUser, onSelectTable, orders, set
   const [isCalcFeeLoading, setIsCalcFeeLoading] = useState(false);
   const [calcFeeResult, setCalcFeeResult] = useState<{ fee: number; distanceKm?: number; isFreeByTolerance?: boolean } | null>(null);
   const [calcFeeError, setCalcFeeError] = useState<string | null>(null);
+
+  // Edição e Exclusão de Pedidos
+  const [editTargetSelectionModal, setEditTargetSelectionModal] = useState<{
+    title: string;
+    orders: Order[];
+    mode: 'EDIT' | 'DELETE';
+    managerAuthorized?: boolean;
+  } | null>(null);
+  const [editingOrder, setEditingOrder] = useState<Order | null>(null);
+  const [editingManagerAuthorized, setEditingManagerAuthorized] = useState(false);
+  const [editItems, setEditItems] = useState<OrderItem[]>([]);
+  const [editCustomerName, setEditCustomerName] = useState('');
+  const [editCustomerPhone, setEditCustomerPhone] = useState('');
+  const [editTableNumber, setEditTableNumber] = useState('');
+  const [editDeliveryAddress, setEditDeliveryAddress] = useState('');
+  const [editReferencePoint, setEditReferencePoint] = useState('');
+  const [editDeliveryFee, setEditDeliveryFee] = useState('0');
+  const [editNotes, setEditNotes] = useState('');
+  const [showEditProductPicker, setShowEditProductPicker] = useState(false);
+  const [editProductSearch, setEditProductSearch] = useState('');
+  const [isSavingOrderEdit, setIsSavingOrderEdit] = useState(false);
+  const [editComplementsProduct, setEditComplementsProduct] = useState<{
+    product: Product;
+    quantity: number;
+    selectedComplements: CartComplementItem[];
+  } | null>(null);
 
   useEffect(() => {
     if (!paymentModalData) {
@@ -204,6 +240,295 @@ const AttendantPanel: React.FC<Props> = ({ adminUser, onSelectTable, orders, set
     return settings.canWaitstaffFinishOrder === true;
   };
   const canCancel = useMemo(() => isGerente || settings.canWaitstaffCancelItems, [isGerente, settings.canWaitstaffCancelItems]);
+  const canEditOrders = useMemo(() => isGerente || !!settings.canWaitstaffEditOrders, [isGerente, settings.canWaitstaffEditOrders]);
+
+  const openEditOrderModal = (targetOrder: Order, managerAuthorized = false) => {
+    setEditingOrder(targetOrder);
+    setEditingManagerAuthorized(managerAuthorized);
+    setEditItems(
+      (targetOrder.items || []).map(item => ({
+        ...item,
+        complements: item.complements ? item.complements.map(c => ({ ...c })) : undefined
+      }))
+    );
+    setEditCustomerName(targetOrder.customerName || '');
+    setEditCustomerPhone(targetOrder.customerPhone || '');
+    setEditTableNumber(targetOrder.tableNumber || '');
+    setEditDeliveryAddress(targetOrder.deliveryAddress || '');
+    setEditReferencePoint(targetOrder.referencePoint || '');
+    setEditDeliveryFee(String(targetOrder.deliveryFee ?? 0));
+    setEditNotes(targetOrder.notes || '');
+    setShowEditProductPicker(false);
+    setEditProductSearch('');
+    setSelectedTableModal(null);
+    setEditTargetSelectionModal(null);
+  };
+
+  const handleRequestEditOrder = (orderIds: string[]) => {
+    const targetOrders = activeOrders.filter(o => orderIds.includes(o.id));
+    if (targetOrders.length === 0) return;
+
+    const proceedOpen = (managerAuthorized = false) => {
+      if (targetOrders.length === 1) {
+        openEditOrderModal(targetOrders[0], managerAuthorized);
+      } else {
+        setEditTargetSelectionModal({
+          title: `Selecionar Pedido para Alterar (${targetOrders[0].type === 'MESA' ? 'Mesa' : 'Comanda'} ${targetOrders[0].tableNumber || ''})`,
+          orders: targetOrders,
+          mode: 'EDIT',
+          managerAuthorized
+        });
+      }
+    };
+
+    if (canEditOrders) {
+      proceedOpen(false);
+    } else {
+      setManagerModal({
+        isOpen: true,
+        title: 'Alterar Pedido Lançado',
+        actionDescription: 'Esta conta de atendente não possui permissão para alterar pedidos já lançados diretamente.',
+        onSuccess: () => proceedOpen(true)
+      });
+    }
+  };
+
+  const handleRequestDeleteOrder = (orderIds: string[], label?: string) => {
+    const targetOrders = activeOrders.filter(o => orderIds.includes(o.id));
+    if (targetOrders.length === 0) return;
+
+    const executeDeleteOrders = async (ordersToDelete: Order[]) => {
+      const desc = label || (ordersToDelete.length === 1
+        ? `o pedido #${ordersToDelete[0].displayId || String(ordersToDelete[0].id).slice(-4)}`
+        : `todos os ${ordersToDelete.length} pedidos selecionados`);
+      if (!window.confirm(`Deseja realmente EXCLUIR permanentemente ${desc}? Os itens retornarão ao estoque.`)) {
+        return;
+      }
+
+      setIsUpdating(ordersToDelete[0].id);
+      try {
+        await Promise.all(ordersToDelete.map(o => deleteOrder(o.id)));
+        setSelectedTableModal(null);
+        setEditTargetSelectionModal(null);
+        setOpenMenuId(null);
+      } catch (err: any) {
+        alert('Erro ao excluir pedido: ' + (err?.message || 'Erro desconhecido'));
+      } finally {
+        setIsUpdating(null);
+      }
+    };
+
+    if (canCancel) {
+      executeDeleteOrders(targetOrders);
+    } else {
+      setManagerModal({
+        isOpen: true,
+        title: 'Excluir Pedido Lançado',
+        actionDescription: 'Esta conta de atendente não possui permissão para excluir pedidos ou remover itens.',
+        onSuccess: () => executeDeleteOrders(targetOrders)
+      });
+    }
+  };
+
+  const hasEditItemRemovalOrReduction = useMemo(() => {
+    if (!editingOrder) return false;
+    const oldCounts = new Map<string, number>();
+    const newCounts = new Map<string, number>();
+    (editingOrder.items || []).forEach(it => {
+      const key = `${it.productId}::${JSON.stringify(it.complements || [])}`;
+      oldCounts.set(key, (oldCounts.get(key) || 0) + Number(it.quantity || 0));
+    });
+    editItems.forEach(it => {
+      const key = `${it.productId}::${JSON.stringify(it.complements || [])}`;
+      newCounts.set(key, (newCounts.get(key) || 0) + Number(it.quantity || 0));
+    });
+    for (const [k, oldQty] of oldCounts.entries()) {
+      if ((newCounts.get(k) || 0) < oldQty - 0.0001) return true;
+    }
+    return false;
+  }, [editingOrder, editItems]);
+
+  const handleAddProductToEdit = (product: Product) => {
+    if (product.complements && product.complements.length > 0) {
+      setEditComplementsProduct({
+        product,
+        quantity: 1,
+        selectedComplements: []
+      });
+      return;
+    }
+
+    setEditItems(prev => {
+      const existingIdx = prev.findIndex(
+        it => it.productId === product.id && (!it.complements || it.complements.length === 0) && !it.observation
+      );
+      if (existingIdx > -1) {
+        return prev.map((it, idx) =>
+          idx === existingIdx ? { ...it, quantity: +(Number(it.quantity) + 1).toFixed(3) } : it
+        );
+      }
+      return [
+        ...prev,
+        {
+          productId: product.id,
+          name: product.name,
+          price: Number(product.price || 0),
+          quantity: 1,
+          isByWeight: product.isByWeight,
+          isCombo: product.isCombo,
+          comboItems: product.comboItems
+        }
+      ];
+    });
+    setShowEditProductPicker(false);
+    setEditProductSearch('');
+  };
+
+  const handleToggleEditComplement = (
+    category: ComplementCategory,
+    item: any,
+    newQty: number,
+    maxCategoryQty: number
+  ) => {
+    setEditComplementsProduct(prev => {
+      if (!prev) return prev;
+      let next = [...prev.selectedComplements];
+      if (maxCategoryQty === 1) {
+        next = next.filter(sc => sc.categoryId !== category.id);
+        if (newQty > 0) {
+          next.push({
+            categoryId: category.id,
+            categoryName: category.name,
+            itemId: item.id,
+            name: item.name,
+            description: item.description,
+            price: Number(item.price || 0),
+            quantity: 1
+          });
+        }
+      } else {
+        const currentCategorySum = next
+          .filter(sc => sc.categoryId === category.id && sc.itemId !== item.id)
+          .reduce((sum, sc) => sum + sc.quantity, 0);
+        const clampedQty = Math.max(0, Math.min(newQty, maxCategoryQty - currentCategorySum));
+        next = next.filter(sc => !(sc.categoryId === category.id && sc.itemId === item.id));
+        if (clampedQty > 0) {
+          next.push({
+            categoryId: category.id,
+            categoryName: category.name,
+            itemId: item.id,
+            name: item.name,
+            description: item.description,
+            price: Number(item.price || 0),
+            quantity: clampedQty
+          });
+        }
+      }
+      return { ...prev, selectedComplements: next };
+    });
+  };
+
+  const handleConfirmEditComplements = () => {
+    if (!editComplementsProduct) return;
+    const { product, quantity, selectedComplements } = editComplementsProduct;
+    const complementsExtra = selectedComplements.reduce((sum, c) => sum + Number(c.price || 0) * Number(c.quantity || 0), 0);
+    const unitPrice = +(Number(product.price || 0) + complementsExtra).toFixed(2);
+
+    setEditItems(prev => [
+      ...prev,
+      {
+        productId: product.id,
+        name: product.name,
+        price: unitPrice,
+        quantity,
+        isByWeight: product.isByWeight,
+        isCombo: product.isCombo,
+        comboItems: product.comboItems,
+        complements: selectedComplements
+      }
+    ]);
+    setEditComplementsProduct(null);
+    setShowEditProductPicker(false);
+    setEditProductSearch('');
+  };
+
+  const executeSaveOrderEdit = async () => {
+    if (!editingOrder) return;
+    if (editItems.length === 0) {
+      const targetId = editingOrder.id;
+      const targetDisplay = editingOrder.displayId || String(targetId).slice(-4);
+      setEditingOrder(null);
+      handleRequestDeleteOrder([targetId], `o pedido #${targetDisplay} (ficou sem itens)`);
+      return;
+    }
+
+    if ((editingOrder.type === 'MESA' || editingOrder.type === 'COMANDA') && !editTableNumber.trim()) {
+      alert(`Informe o número da ${editingOrder.type === 'MESA' ? 'Mesa' : 'Comanda'}.`);
+      return;
+    }
+
+    setIsSavingOrderEdit(true);
+    try {
+      const origSubtotal = (editingOrder.items || []).reduce((s, it) => s + Number(it.price || 0) * Number(it.quantity || 0), 0);
+      const newSubtotal = editItems.reduce((s, it) => s + Number(it.price || 0) * Number(it.quantity || 0), 0);
+      const origServiceFee = Number(editingOrder.serviceFee || 0);
+      const newServiceFee =
+        origSubtotal > 0 && origServiceFee > 0
+          ? +((origServiceFee * (newSubtotal / origSubtotal))).toFixed(2)
+          : origServiceFee;
+      const effectiveDiscount = Math.min(newSubtotal, Math.max(0, Number(editingOrder.discountAmount || 0)));
+      const newDeliveryFee =
+        editingOrder.type === 'ENTREGA'
+          ? Math.max(0, parseFloat(editDeliveryFee.replace(',', '.')) || 0)
+          : Number(editingOrder.deliveryFee || 0);
+      const cardFee = Number(editingOrder.cardFee || 0);
+      const newTotal = +(Math.max(0, newSubtotal - effectiveDiscount) + newServiceFee + newDeliveryFee + cardFee).toFixed(2);
+
+      const updates: Partial<Order> = {
+        items: editItems,
+        total: newTotal,
+        serviceFee: newServiceFee,
+        discountAmount: effectiveDiscount > 0 ? effectiveDiscount : undefined,
+        customerName: editCustomerName.trim() || undefined,
+        customerPhone: editCustomerPhone.trim() || undefined,
+        notes: editNotes.trim() || undefined,
+      };
+
+      if (editingOrder.type === 'MESA' || editingOrder.type === 'COMANDA') {
+        updates.tableNumber = editTableNumber.trim();
+      }
+      if (editingOrder.type === 'ENTREGA') {
+        updates.deliveryAddress = editDeliveryAddress.trim() || undefined;
+        updates.referencePoint = editReferencePoint.trim() || undefined;
+        updates.deliveryFee = newDeliveryFee;
+      }
+
+      await updateOrder(editingOrder.id, updates);
+      setEditingOrder(null);
+      setEditingManagerAuthorized(false);
+    } catch (err: any) {
+      alert('Erro ao salvar alterações do pedido: ' + (err?.message || 'Erro desconhecido'));
+    } finally {
+      setIsSavingOrderEdit(false);
+    }
+  };
+
+  const handleSaveOrderEditClick = () => {
+    if (!editingOrder) return;
+    if (hasEditItemRemovalOrReduction && !isGerente && !editingManagerAuthorized && !settings.canWaitstaffCancelItems) {
+      setManagerModal({
+        isOpen: true,
+        title: 'Autorizar Remoção/Alteração de Itens',
+        actionDescription: 'Esta conta de atendente não possui permissão para remover ou reduzir itens de pedidos lançados.',
+        onSuccess: () => {
+          setEditingManagerAuthorized(true);
+          executeSaveOrderEdit();
+        }
+      });
+      return;
+    }
+    executeSaveOrderEdit();
+  };
 
   const activeOrders = useMemo(() => orders.filter(o => o.status !== 'ENTREGUE' && o.status !== 'CANCELADO'), [orders]);
 
@@ -690,9 +1015,18 @@ const AttendantPanel: React.FC<Props> = ({ adminUser, onSelectTable, orders, set
                         {order.customerName ? `${order.customerName} #${order.displayId || String(order.id).slice(-4)}` : `Pedido #${order.displayId || String(order.id).slice(-4)}`}
                     </h3>
                   </div>
-                  <button onClick={() => { setPrintOrder(order); setTimeout(() => window.print(), 300); }} className="p-2.5 bg-gray-50 text-gray-400 rounded-xl hover:text-secondary hover:bg-gray-100 transition-all">
-                    <Printer size={20} />
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      onClick={() => handleRequestEditOrder(order.originalIds)}
+                      title="Alterar Pedido"
+                      className="p-2.5 bg-amber-50 text-amber-600 rounded-xl hover:bg-amber-100 transition-all"
+                    >
+                      <Edit2 size={18} />
+                    </button>
+                    <button onClick={() => { setPrintOrder(order); setTimeout(() => window.print(), 300); }} className="p-2.5 bg-gray-50 text-gray-400 rounded-xl hover:text-secondary hover:bg-gray-100 transition-all" title="Imprimir">
+                      <Printer size={20} />
+                    </button>
+                  </div>
                 </div>
 
                 <div className="flex-1 space-y-2 mb-5 border-t border-gray-50 pt-4 min-h-[100px] overflow-y-auto custom-scrollbar">
@@ -825,10 +1159,19 @@ const AttendantPanel: React.FC<Props> = ({ adminUser, onSelectTable, orders, set
                                 <div className="absolute bottom-full right-0 mb-2 w-48 bg-white rounded-xl shadow-xl border border-gray-100 overflow-hidden z-20 flex flex-col">
                                     <button 
                                         onClick={() => {
+                                            setOpenMenuId(null);
+                                            handleRequestEditOrder(order.originalIds);
+                                        }}
+                                        className="px-4 py-3 text-left text-xs font-bold text-amber-700 hover:bg-amber-50 flex items-center gap-2 w-full"
+                                    >
+                                        <Edit2 size={14} className="text-amber-500"/> Alterar Pedido
+                                    </button>
+                                    <button 
+                                        onClick={() => {
                                             handleGroupStatusUpdate(order.originalIds, 'PRONTO');
                                             setOpenMenuId(null);
                                         }}
-                                        className="px-4 py-3 text-left text-xs font-bold text-gray-700 hover:bg-gray-50 flex items-center gap-2 w-full"
+                                        className="px-4 py-3 text-left text-xs font-bold text-gray-700 hover:bg-gray-50 flex items-center gap-2 border-t border-gray-50 w-full"
                                     >
                                         <CheckCircle2 size={14} className="text-green-500"/> Pular Produção (Pronto)
                                     </button>
@@ -859,6 +1202,16 @@ const AttendantPanel: React.FC<Props> = ({ adminUser, onSelectTable, orders, set
                                     >
                                         <XCircle size={14} /> Cancelar Pedido
                                     </button>
+
+                                    <button 
+                                        onClick={() => {
+                                            setOpenMenuId(null);
+                                            handleRequestDeleteOrder(order.originalIds, `o pedido #${order.displayId || String(order.id).slice(-4)}`);
+                                        }}
+                                        className="px-4 py-3 text-left text-xs font-bold text-red-700 hover:bg-red-50 flex items-center gap-2 border-t border-gray-50 w-full"
+                                    >
+                                        <Trash2 size={14} /> Excluir Pedido
+                                    </button>
                                 </div>
                             )}
                         </div>
@@ -885,6 +1238,15 @@ const AttendantPanel: React.FC<Props> = ({ adminUser, onSelectTable, orders, set
                             <div className="absolute bottom-full right-0 mb-2 w-48 bg-white rounded-xl shadow-xl border border-gray-100 overflow-hidden z-20 flex flex-col">
                               <button 
                                 onClick={() => {
+                                  setOpenMenuId(null);
+                                  handleRequestEditOrder(order.originalIds);
+                                }}
+                                className="px-4 py-3 text-left text-xs font-bold text-amber-700 hover:bg-amber-50 flex items-center gap-2 w-full"
+                              >
+                                <Edit2 size={14} className="text-amber-500" /> Alterar Pedido
+                              </button>
+                              <button 
+                                onClick={() => {
                                   const proceedCancel = () => {
                                     if(window.confirm('Tem certeza que deseja cancelar este pedido?')) {
                                       handleGroupStatusUpdate(order.originalIds, 'CANCELADO');
@@ -903,9 +1265,18 @@ const AttendantPanel: React.FC<Props> = ({ adminUser, onSelectTable, orders, set
                                     });
                                   }
                                 }}
-                                className="px-4 py-3 text-left text-xs font-bold text-red-500 hover:bg-red-50 flex items-center gap-2 w-full"
+                                className="px-4 py-3 text-left text-xs font-bold text-red-500 hover:bg-red-50 flex items-center gap-2 border-t border-gray-50 w-full"
                               >
                                 <XCircle size={14} /> Cancelar Pedido
+                              </button>
+                              <button 
+                                onClick={() => {
+                                  setOpenMenuId(null);
+                                  handleRequestDeleteOrder(order.originalIds, `o pedido #${order.displayId || String(order.id).slice(-4)}`);
+                                }}
+                                className="px-4 py-3 text-left text-xs font-bold text-red-700 hover:bg-red-50 flex items-center gap-2 border-t border-gray-50 w-full"
+                              >
+                                <Trash2 size={14} /> Excluir Pedido
                               </button>
                             </div>
                           )}
@@ -969,6 +1340,15 @@ const AttendantPanel: React.FC<Props> = ({ adminUser, onSelectTable, orders, set
                           </button>
                           {openMenuId === order.id && (
                             <div className="absolute bottom-full right-0 mb-2 w-56 bg-white rounded-xl shadow-xl border border-gray-100 overflow-hidden z-20 flex flex-col">
+                              <button 
+                                onClick={() => {
+                                  setOpenMenuId(null);
+                                  handleRequestEditOrder(order.originalIds);
+                                }}
+                                className="px-4 py-3 text-left text-xs font-bold text-amber-700 hover:bg-amber-50 flex items-center gap-2 w-full"
+                              >
+                                <Edit2 size={14} className="text-amber-500" /> Alterar Pedido
+                              </button>
                               {order.type === 'ENTREGA' && order.deliveryDriverId !== 'OUTROS_MEIOS' && (
                                 <button 
                                   onClick={() => {
@@ -987,7 +1367,7 @@ const AttendantPanel: React.FC<Props> = ({ adminUser, onSelectTable, orders, set
                                       });
                                     }
                                   }}
-                                  className="px-4 py-3 text-left text-xs font-bold text-emerald-700 hover:bg-emerald-50 flex items-center gap-2 w-full"
+                                  className="px-4 py-3 text-left text-xs font-bold text-emerald-700 hover:bg-emerald-50 flex items-center gap-2 border-t border-gray-50 w-full"
                                 >
                                   <CheckCircle2 size={14} className="text-emerald-600"/> Concluir Direto (Outros Meios)
                                 </button>
@@ -1015,6 +1395,15 @@ const AttendantPanel: React.FC<Props> = ({ adminUser, onSelectTable, orders, set
                                 className="px-4 py-3 text-left text-xs font-bold text-red-500 hover:bg-red-50 flex items-center gap-2 border-t border-gray-50 w-full"
                               >
                                 <XCircle size={14} /> Cancelar Pedido
+                              </button>
+                              <button 
+                                onClick={() => {
+                                  setOpenMenuId(null);
+                                  handleRequestDeleteOrder(order.originalIds, `o pedido #${order.displayId || String(order.id).slice(-4)}`);
+                                }}
+                                className="px-4 py-3 text-left text-xs font-bold text-red-700 hover:bg-red-50 flex items-center gap-2 border-t border-gray-50 w-full"
+                              >
+                                <Trash2 size={14} /> Excluir Pedido
                               </button>
                             </div>
                           )}
@@ -1060,10 +1449,19 @@ const AttendantPanel: React.FC<Props> = ({ adminUser, onSelectTable, orders, set
                             <div className="absolute bottom-full right-0 mb-2 w-52 bg-white rounded-xl shadow-xl border border-gray-100 overflow-hidden z-20 flex flex-col">
                               <button 
                                 onClick={() => {
+                                  setOpenMenuId(null);
+                                  handleRequestEditOrder(order.originalIds);
+                                }}
+                                className="px-4 py-3 text-left text-xs font-bold text-amber-700 hover:bg-amber-50 flex items-center gap-2 w-full"
+                              >
+                                <Edit2 size={14} className="text-amber-500"/> Alterar Pedido
+                              </button>
+                              <button 
+                                onClick={() => {
                                   handleGroupStatusUpdate(order.originalIds, 'PRONTO');
                                   setOpenMenuId(null);
                                 }}
-                                className="px-4 py-3 text-left text-xs font-bold text-gray-700 hover:bg-gray-50 flex items-center gap-2 w-full"
+                                className="px-4 py-3 text-left text-xs font-bold text-gray-700 hover:bg-gray-50 flex items-center gap-2 border-t border-gray-50 w-full"
                               >
                                 <RefreshCw size={14} className="text-blue-500"/> Voltar para Pronto
                               </button>
@@ -1094,6 +1492,15 @@ const AttendantPanel: React.FC<Props> = ({ adminUser, onSelectTable, orders, set
                               >
                                 <XCircle size={14} /> Cancelar Pedido
                               </button>
+                              <button 
+                                onClick={() => {
+                                  setOpenMenuId(null);
+                                  handleRequestDeleteOrder(order.originalIds, `o pedido #${order.displayId || String(order.id).slice(-4)}`);
+                                }}
+                                className="px-4 py-3 text-left text-xs font-bold text-red-700 hover:bg-red-50 flex items-center gap-2 border-t border-gray-50 w-full"
+                              >
+                                <Trash2 size={14} /> Excluir Pedido
+                              </button>
                             </div>
                           )}
                         </div>
@@ -1114,9 +1521,9 @@ const AttendantPanel: React.FC<Props> = ({ adminUser, onSelectTable, orders, set
       </div>
 
       {selectedTableModal && (
-        <div className="fixed inset-0 z-[100] bg-black/80 backdrop-blur-md flex items-center justify-center p-6">
-          <div className="bg-white w-full max-w-sm rounded-[3rem] overflow-hidden shadow-2xl animate-scale-up border border-orange-100">
-            <div className="p-8 border-b bg-orange-50/50 text-center relative">
+        <div className="fixed inset-0 z-[100] bg-black/80 backdrop-blur-md flex items-center justify-center p-4">
+          <div className="bg-white w-full max-w-sm rounded-[3rem] overflow-hidden shadow-2xl animate-scale-up border border-orange-100 max-h-[92vh] flex flex-col">
+            <div className="p-6 sm:p-8 border-b bg-orange-50/50 text-center relative shrink-0">
               <button onClick={() => setSelectedTableModal(null)} className="absolute top-6 right-6 p-2 text-gray-300 hover:text-gray-500 transition-colors">
                 <X size={24}/>
               </button>
@@ -1128,7 +1535,7 @@ const AttendantPanel: React.FC<Props> = ({ adminUser, onSelectTable, orders, set
                 Total acumulado: R$ {((selectedTableModal.type === 'MESA' ? occupiedTables.get(selectedTableModal.id) : activeCommands.get(selectedTableModal.id))?.total ?? 0).toFixed(2)}
               </p>
             </div>
-            <div className="p-8 space-y-3">
+            <div className="p-6 sm:p-8 space-y-3 overflow-y-auto">
               <button 
                 onClick={() => { 
                   onSelectTable(selectedTableModal.id); 
@@ -1136,14 +1543,26 @@ const AttendantPanel: React.FC<Props> = ({ adminUser, onSelectTable, orders, set
                   const typeParam = selectedTableModal.type === 'COMANDA' ? '&tipo=COMANDA' : '';
                   navigate(`/cardapio?loja=${storeSlug || ''}${typeParam}`); 
                 }} 
-                className="w-full flex items-center gap-4 p-5 bg-orange-50 rounded-2xl border border-orange-100 font-black text-[11px] uppercase tracking-wider text-orange-900 hover:bg-orange-100 transition-all active:scale-95"
+                className="w-full flex items-center gap-4 p-4 sm:p-5 bg-orange-50 rounded-2xl border border-orange-100 font-black text-[11px] uppercase tracking-wider text-orange-900 hover:bg-orange-100 transition-all active:scale-95"
               >
                 <PlusCircle className="text-orange-500" size={20} /> Adicionar Item
+              </button>
+
+              <button 
+                onClick={() => {
+                  const tableOrderIds = activeOrders
+                    .filter(o => o.tableNumber === selectedTableModal.id && o.type === selectedTableModal.type)
+                    .map(o => o.id);
+                  handleRequestEditOrder(tableOrderIds);
+                }} 
+                className="w-full flex items-center gap-4 p-4 sm:p-5 bg-amber-50 rounded-2xl border border-amber-100 font-black text-[11px] uppercase tracking-wider text-amber-800 hover:bg-amber-100 transition-all active:scale-95"
+              >
+                <Edit2 className="text-amber-600" size={20} /> Alterar Pedido / Itens
               </button>
               
               <button 
                 onClick={() => handlePrintConferencia(selectedTableModal.id, selectedTableModal.type)} 
-                className="w-full flex items-center gap-4 p-5 bg-gray-50 rounded-2xl border border-gray-100 font-black text-[11px] uppercase tracking-wider text-gray-700 hover:bg-gray-100 transition-all active:scale-95"
+                className="w-full flex items-center gap-4 p-4 sm:p-5 bg-gray-50 rounded-2xl border border-gray-100 font-black text-[11px] uppercase tracking-wider text-gray-700 hover:bg-gray-100 transition-all active:scale-95"
               >
                 <Printer className="text-gray-400" size={20} /> Imprimir Conferência
               </button>
@@ -1173,7 +1592,7 @@ const AttendantPanel: React.FC<Props> = ({ adminUser, onSelectTable, orders, set
                   <button 
                     disabled={isGeneratingPix}
                     onClick={() => generatePixForTable(selectedTableModal.id, selectedTableModal.type)} 
-                    className="w-full flex items-center gap-4 p-5 bg-purple-50 rounded-2xl border border-purple-100 font-black text-[11px] uppercase tracking-wider text-purple-700 hover:bg-purple-100 transition-all active:scale-95 disabled:opacity-50"
+                    className="w-full flex items-center gap-4 p-4 sm:p-5 bg-purple-50 rounded-2xl border border-purple-100 font-black text-[11px] uppercase tracking-wider text-purple-700 hover:bg-purple-100 transition-all active:scale-95 disabled:opacity-50"
                   >
                     {isGeneratingPix ? <Loader2 className="animate-spin text-purple-400" size={20} /> : <QrCode className="text-purple-500" size={20} />} Gerar QR Code PIX
                   </button>
@@ -1183,7 +1602,7 @@ const AttendantPanel: React.FC<Props> = ({ adminUser, onSelectTable, orders, set
               <button 
                 disabled={isUpdating === `table-${selectedTableModal.id}` || isGeneratingPix}
                 onClick={() => updateTableOrders(selectedTableModal.id, 'PRONTO', selectedTableModal.type)} 
-                className="w-full flex items-center gap-4 p-5 bg-blue-50 rounded-2xl border border-blue-100 font-black text-[11px] uppercase tracking-wider text-blue-700 hover:bg-blue-100 transition-all active:scale-95 disabled:opacity-50"
+                className="w-full flex items-center gap-4 p-4 sm:p-5 bg-blue-50 rounded-2xl border border-blue-100 font-black text-[11px] uppercase tracking-wider text-blue-700 hover:bg-blue-100 transition-all active:scale-95 disabled:opacity-50"
               >
                 {isUpdating === `table-${selectedTableModal.id}` ? <Loader2 className="animate-spin" size={20} /> : <CheckCircle2 className="text-blue-500" size={20} />} Marcar Tudo Pronto
               </button>
@@ -1208,12 +1627,12 @@ const AttendantPanel: React.FC<Props> = ({ adminUser, onSelectTable, orders, set
                       });
                     }
                   }} 
-                  className="w-full flex items-center gap-4 p-5 bg-green-50 rounded-2xl border border-green-100 font-black text-[11px] uppercase tracking-wider text-green-700 hover:bg-green-100 transition-all active:scale-95"
+                  className="w-full flex items-center gap-4 p-4 sm:p-5 bg-green-50 rounded-2xl border border-green-100 font-black text-[11px] uppercase tracking-wider text-green-700 hover:bg-green-100 transition-all active:scale-95"
                 >
                   {isUpdating === `table-${selectedTableModal.id}` ? <Loader2 className="animate-spin" size={20} /> : <CheckCircle className="text-green-500" size={20} />} Finalizar Pedidos
                 </button>
               ) : (
-                <div className="w-full flex items-center gap-4 p-5 bg-gray-50 rounded-2xl border border-gray-100 font-black text-[9px] uppercase tracking-wider text-gray-400 cursor-not-allowed">
+                <div className="w-full flex items-center gap-4 p-4 sm:p-5 bg-gray-50 rounded-2xl border border-gray-100 font-black text-[9px] uppercase tracking-wider text-gray-400 cursor-not-allowed">
                   <Lock size={16} /> Finalizar no PDV
                 </div>
               )}
@@ -1239,9 +1658,25 @@ const AttendantPanel: React.FC<Props> = ({ adminUser, onSelectTable, orders, set
                     });
                   }
                 }} 
-                className="w-full flex items-center gap-4 p-5 bg-red-50 rounded-2xl border border-red-100 font-black text-[11px] uppercase tracking-wider text-red-700 hover:bg-red-100 transition-all active:scale-95"
+                className="w-full flex items-center gap-4 p-4 sm:p-5 bg-red-50 rounded-2xl border border-red-100 font-black text-[11px] uppercase tracking-wider text-red-700 hover:bg-red-100 transition-all active:scale-95"
               >
                 {isUpdating === `table-${selectedTableModal.id}` ? <Loader2 className="animate-spin" size={20} /> : <XCircle className="text-red-500" size={20} />} Cancelar Pedidos
+              </button>
+
+              <button 
+                disabled={isUpdating === `table-${selectedTableModal.id}`}
+                onClick={() => {
+                  const tableOrderIds = activeOrders
+                    .filter(o => o.tableNumber === selectedTableModal.id && o.type === selectedTableModal.type)
+                    .map(o => o.id);
+                  handleRequestDeleteOrder(
+                    tableOrderIds,
+                    `todos os pedidos da ${selectedTableModal.type === 'MESA' ? 'Mesa' : 'Comanda'} ${selectedTableModal.id}`
+                  );
+                }} 
+                className="w-full flex items-center gap-4 p-4 sm:p-5 bg-rose-50 rounded-2xl border border-rose-200 font-black text-[11px] uppercase tracking-wider text-rose-800 hover:bg-rose-100 transition-all active:scale-95"
+              >
+                <Trash2 className="text-rose-600" size={20} /> Excluir Pedido(s)
               </button>
             </div>
           </div>
@@ -1936,6 +2371,390 @@ const AttendantPanel: React.FC<Props> = ({ adminUser, onSelectTable, orders, set
           </div>
         </div>
       )}
+      {/* Seletor de Lançamento para Mesas/Comandas com múltiplos pedidos */}
+      {editTargetSelectionModal && (
+        <div className="fixed inset-0 z-[115] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4" onClick={() => setEditTargetSelectionModal(null)}>
+          <div className="bg-white w-full max-w-md rounded-[2.5rem] p-6 shadow-2xl animate-scale-up space-y-4" onClick={e => e.stopPropagation()}>
+            <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+              <div>
+                <h3 className="text-base font-black text-primary">{editTargetSelectionModal.title}</h3>
+                <p className="text-[11px] text-gray-500 font-medium">Escolha qual lançamento deseja alterar ou excluir</p>
+              </div>
+              <button onClick={() => setEditTargetSelectionModal(null)} className="p-2 text-gray-400 hover:text-gray-600 rounded-full hover:bg-gray-100">
+                <X size={20} />
+              </button>
+            </div>
+
+            <div className="space-y-2.5 max-h-[55vh] overflow-y-auto pr-1">
+              {editTargetSelectionModal.orders.map((ord) => (
+                <div key={ord.id} className="p-3.5 rounded-2xl border border-gray-200 bg-gray-50/70 flex items-center justify-between gap-3">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <span className="font-black text-xs text-primary">#{ord.displayId || String(ord.id).slice(-4)}</span>
+                      <span className="text-[10px] font-bold text-gray-400">
+                        {new Date(ord.createdAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}
+                      </span>
+                      <span className="text-[9px] font-black uppercase px-2 py-0.5 rounded-full bg-orange-100 text-orange-700">
+                        {ord.status.replace(/_/g, ' ')}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-gray-600 truncate mt-1">
+                      {(ord.items || []).map(i => `${i.quantity}x ${i.name}`).join(', ')}
+                    </p>
+                    <p className="text-xs font-black text-emerald-700 mt-0.5">R$ {Number(ord.total || 0).toFixed(2)}</p>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => openEditOrderModal(ord, !!editTargetSelectionModal.managerAuthorized)}
+                      className="p-2.5 bg-amber-100 text-amber-700 hover:bg-amber-200 rounded-xl transition-colors"
+                      title="Alterar este lançamento"
+                    >
+                      <Edit2 size={16} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleRequestDeleteOrder([ord.id], `o lançamento #${ord.displayId || String(ord.id).slice(-4)}`)}
+                      className="p-2.5 bg-red-100 text-red-700 hover:bg-red-200 rounded-xl transition-colors"
+                      title="Excluir este lançamento"
+                    >
+                      <Trash2 size={16} />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal de Alteração de Pedido */}
+      {editingOrder && (
+        <div className="fixed inset-0 z-[120] bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
+          <div className="bg-white w-full max-w-xl rounded-[2.5rem] shadow-2xl overflow-hidden flex flex-col max-h-[92vh] animate-scale-up">
+            <div className="p-5 sm:p-6 border-b bg-amber-50/60 flex items-center justify-between shrink-0">
+              <div className="flex items-center gap-3">
+                <div className="p-2.5 bg-amber-500 text-white rounded-2xl shadow-md">
+                  <Edit2 size={20} />
+                </div>
+                <div>
+                  <h3 className="font-black text-base text-primary">
+                    Alterar Pedido #{editingOrder.displayId || String(editingOrder.id).slice(-4)}
+                  </h3>
+                  <p className="text-[10px] font-black uppercase tracking-wider text-amber-700">
+                    {editingOrder.type === 'BALCAO' ? 'VIAGEM' : editingOrder.type}
+                    {editingOrder.tableNumber ? ` • ${editingOrder.type === 'MESA' ? 'Mesa' : 'Comanda'} ${editingOrder.tableNumber}` : ''}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => { setEditingOrder(null); setEditingManagerAuthorized(false); }}
+                className="p-2 text-gray-400 hover:text-gray-600 hover:bg-white rounded-full transition-colors"
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            <div className="p-5 sm:p-6 overflow-y-auto space-y-5 flex-1 custom-scrollbar">
+              {/* Identificação / Mesa / Cliente */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {(editingOrder.type === 'MESA' || editingOrder.type === 'COMANDA') && (
+                  <div className="sm:col-span-2">
+                    <label className="text-[10px] font-black uppercase text-gray-400 tracking-wider block mb-1">
+                      Número da {editingOrder.type === 'MESA' ? 'Mesa' : 'Comanda'}
+                    </label>
+                    <input
+                      type="text"
+                      value={editTableNumber}
+                      onChange={e => setEditTableNumber(e.target.value)}
+                      className="w-full px-3.5 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-sm font-bold outline-none focus:ring-2 focus:ring-amber-400"
+                    />
+                  </div>
+                )}
+                <div>
+                  <label className="text-[10px] font-black uppercase text-gray-400 tracking-wider block mb-1">Cliente</label>
+                  <input
+                    type="text"
+                    value={editCustomerName}
+                    onChange={e => setEditCustomerName(e.target.value)}
+                    placeholder="Nome do cliente"
+                    className="w-full px-3.5 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-amber-400"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] font-black uppercase text-gray-400 tracking-wider block mb-1">Telefone</label>
+                  <input
+                    type="text"
+                    value={editCustomerPhone}
+                    onChange={e => setEditCustomerPhone(e.target.value)}
+                    placeholder="WhatsApp / Telefone"
+                    className="w-full px-3.5 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-amber-400"
+                  />
+                </div>
+
+                {editingOrder.type === 'ENTREGA' && (
+                  <>
+                    <div className="sm:col-span-2">
+                      <label className="text-[10px] font-black uppercase text-gray-400 tracking-wider block mb-1">Endereço de Entrega</label>
+                      <input
+                        type="text"
+                        value={editDeliveryAddress}
+                        onChange={e => setEditDeliveryAddress(e.target.value)}
+                        placeholder="Rua, número, bairro..."
+                        className="w-full px-3.5 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-amber-400"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] font-black uppercase text-gray-400 tracking-wider block mb-1">Ponto de Referência</label>
+                      <input
+                        type="text"
+                        value={editReferencePoint}
+                        onChange={e => setEditReferencePoint(e.target.value)}
+                        placeholder="Opcional"
+                        className="w-full px-3.5 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-amber-400"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] font-black uppercase text-gray-400 tracking-wider block mb-1">Taxa de Entrega (R$)</label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        value={editDeliveryFee}
+                        onChange={e => setEditDeliveryFee(e.target.value)}
+                        className="w-full px-3.5 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-amber-400"
+                      />
+                    </div>
+                  </>
+                )}
+
+                <div className="sm:col-span-2">
+                  <label className="text-[10px] font-black uppercase text-gray-400 tracking-wider block mb-1">Observações do Pedido</label>
+                  <input
+                    type="text"
+                    value={editNotes}
+                    onChange={e => setEditNotes(e.target.value)}
+                    placeholder="Observações..."
+                    className="w-full px-3.5 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-medium outline-none focus:ring-2 focus:ring-amber-400"
+                  />
+                </div>
+              </div>
+
+              {/* Itens do Pedido */}
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <h4 className="text-xs font-black uppercase text-gray-500 tracking-wider">Itens do Pedido</h4>
+                  <button
+                    type="button"
+                    onClick={() => setShowEditProductPicker(prev => !prev)}
+                    className="px-3 py-1.5 bg-orange-50 text-orange-700 border border-orange-200 rounded-xl text-xs font-black hover:bg-orange-100 transition-colors flex items-center gap-1"
+                  >
+                    <Plus size={14} /> Adicionar Produto
+                  </button>
+                </div>
+
+                {showEditProductPicker && (
+                  <div className="p-3 bg-orange-50/50 border border-orange-200 rounded-2xl space-y-2">
+                    <div className="relative">
+                      <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+                      <input
+                        type="text"
+                        value={editProductSearch}
+                        onChange={e => setEditProductSearch(e.target.value)}
+                        placeholder="Buscar produto pelo nome..."
+                        className="w-full pl-8 pr-3 py-2 bg-white border border-orange-200 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-orange-400"
+                      />
+                    </div>
+                    <div className="max-h-40 overflow-y-auto space-y-1 pr-1">
+                      {products
+                        .filter(p => p.isActive && (!editProductSearch.trim() || p.name.toLowerCase().includes(editProductSearch.toLowerCase())))
+                        .slice(0, 20)
+                        .map(prod => (
+                          <button
+                            key={prod.id}
+                            type="button"
+                            onClick={() => handleAddProductToEdit(prod)}
+                            className="w-full flex items-center justify-between p-2 bg-white hover:bg-orange-50 rounded-xl border border-gray-100 text-left transition-colors"
+                          >
+                            <span className="text-xs font-bold text-gray-800 truncate pr-2">{prod.name}</span>
+                            <span className="text-xs font-black text-emerald-700 shrink-0">R$ {Number(prod.price || 0).toFixed(2)}</span>
+                          </button>
+                        ))}
+                    </div>
+                  </div>
+                )}
+
+                {editItems.length === 0 ? (
+                  <div className="p-6 text-center bg-red-50/50 border border-red-100 rounded-2xl text-xs font-bold text-red-600">
+                    Nenhum item restante. Ao salvar, você poderá excluir este pedido.
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {editItems.map((it, idx) => (
+                      <div key={idx} className="p-3 bg-gray-50 rounded-2xl border border-gray-200 space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="min-w-0 flex-1">
+                            <p className="text-xs font-black text-gray-800 truncate">{it.name}</p>
+                            <p className="text-[10px] text-gray-500 font-bold">
+                              R$ {Number(it.price || 0).toFixed(2)} {it.isByWeight ? '/kg' : '/un'} • Total: R$ {(Number(it.price || 0) * Number(it.quantity || 0)).toFixed(2)}
+                            </p>
+                            {it.complements && it.complements.length > 0 && (
+                              <p className="text-[10px] text-gray-400 truncate mt-0.5">
+                                {it.complements.map(c => `+${c.quantity}x ${c.name}`).join(', ')}
+                              </p>
+                            )}
+                          </div>
+
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {it.isByWeight ? (
+                              <input
+                                type="number"
+                                min="0.05"
+                                step="0.05"
+                                value={it.quantity}
+                                onChange={e => {
+                                  const q = parseFloat(e.target.value);
+                                  if (!isNaN(q) && q > 0) {
+                                    setEditItems(prev => prev.map((x, i) => i === idx ? { ...x, quantity: q } : x));
+                                  }
+                                }}
+                                className="w-20 px-2 py-1.5 bg-white border border-gray-200 rounded-xl text-xs font-black text-center"
+                              />
+                            ) : (
+                              <div className="flex items-center gap-1 bg-white border border-gray-200 rounded-xl p-1">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (it.quantity <= 1) {
+                                      setEditItems(prev => prev.filter((_, i) => i !== idx));
+                                    } else {
+                                      setEditItems(prev => prev.map((x, i) => i === idx ? { ...x, quantity: Number(x.quantity) - 1 } : x));
+                                    }
+                                  }}
+                                  className="p-1 text-red-500 hover:bg-red-50 rounded-lg"
+                                >
+                                  <Minus size={13} />
+                                </button>
+                                <span className="w-6 text-center text-xs font-black">{it.quantity}</span>
+                                <button
+                                  type="button"
+                                  onClick={() => setEditItems(prev => prev.map((x, i) => i === idx ? { ...x, quantity: Number(x.quantity) + 1 } : x))}
+                                  className="p-1 text-emerald-600 hover:bg-emerald-50 rounded-lg"
+                                >
+                                  <Plus size={13} />
+                                </button>
+                              </div>
+                            )}
+
+                            <button
+                              type="button"
+                              onClick={() => setEditItems(prev => prev.filter((_, i) => i !== idx))}
+                              className="p-2 bg-red-50 text-red-600 hover:bg-red-100 rounded-xl transition-colors"
+                              title="Remover item"
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          </div>
+                        </div>
+                        <input
+                          type="text"
+                          value={it.observation || ''}
+                          onChange={e => setEditItems(prev => prev.map((x, i) => i === idx ? { ...x, observation: e.target.value } : x))}
+                          placeholder="Observação do item (opcional)"
+                          className="w-full px-2.5 py-1.5 bg-white border border-gray-200 rounded-lg text-[11px] outline-none focus:border-amber-400"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Resumo Financeiro da Edição */}
+              {(() => {
+                const origSub = (editingOrder.items || []).reduce((s, it) => s + Number(it.price || 0) * Number(it.quantity || 0), 0);
+                const newSub = editItems.reduce((s, it) => s + Number(it.price || 0) * Number(it.quantity || 0), 0);
+                const origFee = Number(editingOrder.serviceFee || 0);
+                const newFee = origSub > 0 && origFee > 0 ? +(origFee * (newSub / origSub)).toFixed(2) : origFee;
+                const effDisc = Math.min(newSub, Math.max(0, Number(editingOrder.discountAmount || 0)));
+                const delFee = editingOrder.type === 'ENTREGA' ? Math.max(0, parseFloat(editDeliveryFee.replace(',', '.')) || 0) : Number(editingOrder.deliveryFee || 0);
+                const newTot = +(Math.max(0, newSub - effDisc) + newFee + delFee + Number(editingOrder.cardFee || 0)).toFixed(2);
+                return (
+                  <div className="p-4 bg-gray-50 border border-gray-200 rounded-2xl space-y-1 text-xs font-bold text-gray-600">
+                    <div className="flex justify-between">
+                      <span>Subtotal dos Itens</span>
+                      <span>R$ {newSub.toFixed(2)}</span>
+                    </div>
+                    {effDisc > 0 && (
+                      <div className="flex justify-between text-emerald-700">
+                        <span>Desconto</span>
+                        <span>-R$ {effDisc.toFixed(2)}</span>
+                      </div>
+                    )}
+                    {newFee > 0 && (
+                      <div className="flex justify-between">
+                        <span>Comissão</span>
+                        <span>R$ {newFee.toFixed(2)}</span>
+                      </div>
+                    )}
+                    {editingOrder.type === 'ENTREGA' && (
+                      <div className="flex justify-between">
+                        <span>Taxa de Entrega</span>
+                        <span>R$ {delFee.toFixed(2)}</span>
+                      </div>
+                    )}
+                    <div className="flex justify-between text-base font-black text-primary pt-1.5 border-t border-gray-200">
+                      <span>Novo Total</span>
+                      <span>R$ {newTot.toFixed(2)}</span>
+                    </div>
+                  </div>
+                );
+              })()}
+            </div>
+
+            <div className="p-5 border-t bg-gray-50 flex gap-2.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => handleRequestDeleteOrder([editingOrder.id], `o pedido #${editingOrder.displayId || String(editingOrder.id).slice(-4)}`)}
+                disabled={isSavingOrderEdit}
+                className="px-4 py-3.5 bg-red-50 text-red-600 border border-red-200 hover:bg-red-100 rounded-2xl font-black text-xs uppercase tracking-wider flex items-center gap-1.5 transition-colors"
+              >
+                <Trash2 size={15} /> Excluir
+              </button>
+              <button
+                type="button"
+                onClick={() => { setEditingOrder(null); setEditingManagerAuthorized(false); }}
+                disabled={isSavingOrderEdit}
+                className="px-4 py-3.5 bg-white border border-gray-200 text-gray-600 hover:bg-gray-100 rounded-2xl font-black text-xs uppercase tracking-wider transition-colors"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveOrderEditClick}
+                disabled={isSavingOrderEdit}
+                className="flex-1 py-3.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-2xl font-black text-xs uppercase tracking-wider shadow-lg flex items-center justify-center gap-2 transition-all active:scale-95 disabled:opacity-50"
+              >
+                {isSavingOrderEdit ? <Loader2 size={16} className="animate-spin" /> : (hasEditItemRemovalOrReduction && !isGerente && !editingManagerAuthorized && !settings.canWaitstaffCancelItems ? <Lock size={15} /> : <Save size={15} />)}
+                Salvar Alterações
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {editComplementsProduct && (
+        <ComplementsModal
+          product={editComplementsProduct.product}
+          quantity={editComplementsProduct.quantity}
+          selectedComplements={editComplementsProduct.selectedComplements}
+          onClose={() => setEditComplementsProduct(null)}
+          onQuantityChange={(q) => setEditComplementsProduct(prev => prev ? { ...prev, quantity: q } : prev)}
+          onToggleComplement={handleToggleEditComplement}
+          onConfirm={handleConfirmEditComplements}
+        />
+      )}
+
       {adminUser && (
         <ManagerPasswordModal
           isOpen={managerModal.isOpen}

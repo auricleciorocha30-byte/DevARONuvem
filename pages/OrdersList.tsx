@@ -188,32 +188,51 @@ const OrdersList: React.FC<Props> = ({ orders, updateStatus, products, addOrder,
         modalidade_frete: 9,
         local_destino: 1,
         presenca_comprador: 1,
-        items: group.items.map((item, index) => {
-          const product = products.find(p => p.id === item.productId);
-          return {
-            numero_item: index + 1,
-            codigo_produto: String(item.productId).substring(0, 60),
-            descricao: item.name,
-            quantidade_comercial: item.quantity,
-            quantidade_tributavel: item.quantity,
-            unidade_comercial: item.isByWeight ? 'KG' : 'UN',
-            unidade_tributavel: item.isByWeight ? 'KG' : 'UN',
-            valor_unitario_comercial: item.price,
-            valor_unitario_tributavel: item.price,
-            valor_bruto: item.price * item.quantity,
-            codigo_barras_comercial: product?.barcode || 'SEM GTIN',
-            codigo_barras_tributavel: product?.barcode || 'SEM GTIN',
-            codigo_ncm: (product?.ncm || '21069090').replace(/\D/g, ''), 
-            cfop: product?.cfop || (group.type === 'ENTREGA' ? '5102' : '5102'),
-            icms_origem: 0,
-            icms_situacao_tributaria: product?.icms_situacao_tributaria || '102',
-            ...(settings.focusNfeTaxReformActive ? {
-              ibs_cbs_base_calculo: item.price * item.quantity,
-              cbs_aliquota: Number(settings.focusNfeCbsAliquot ?? 0.90),
-              ibs_aliquota: Number(settings.focusNfeIbsAliquot ?? 0.10)
-            } : {})
-          };
-        }),
+        items: (() => {
+          const itemsSubtotalNfce = group.items.reduce((s, it) => s + (Number(it.price || 0) * Number(it.quantity || 0)), 0);
+          const totalDiscountNfce = Math.min(itemsSubtotalNfce, Math.max(0, Number(group.discountAmount || 0)));
+          let distributedDiscount = 0;
+
+          return group.items.map((item, index) => {
+            const product = products.find(p => p.id === item.productId);
+            const itemBruto = +(Number(item.price || 0) * Number(item.quantity || 0)).toFixed(2);
+            let itemDiscount = 0;
+            if (totalDiscountNfce > 0 && itemsSubtotalNfce > 0) {
+              if (index === group.items.length - 1) {
+                itemDiscount = Math.min(itemBruto, Math.max(0, +(totalDiscountNfce - distributedDiscount).toFixed(2)));
+              } else {
+                itemDiscount = Math.min(itemBruto, +((itemBruto / itemsSubtotalNfce) * totalDiscountNfce).toFixed(2));
+                distributedDiscount += itemDiscount;
+              }
+            }
+            const baseCalculo = Math.max(0, +(itemBruto - itemDiscount).toFixed(2));
+
+            return {
+              numero_item: index + 1,
+              codigo_produto: String(item.productId).substring(0, 60),
+              descricao: item.name,
+              quantidade_comercial: item.quantity,
+              quantidade_tributavel: item.quantity,
+              unidade_comercial: item.isByWeight ? 'KG' : 'UN',
+              unidade_tributavel: item.isByWeight ? 'KG' : 'UN',
+              valor_unitario_comercial: item.price,
+              valor_unitario_tributavel: item.price,
+              valor_bruto: itemBruto,
+              ...(itemDiscount > 0 ? { valor_desconto: itemDiscount } : {}),
+              codigo_barras_comercial: product?.barcode || 'SEM GTIN',
+              codigo_barras_tributavel: product?.barcode || 'SEM GTIN',
+              codigo_ncm: (product?.ncm || '21069090').replace(/\D/g, ''), 
+              cfop: product?.cfop || (group.type === 'ENTREGA' ? '5102' : '5102'),
+              icms_origem: 0,
+              icms_situacao_tributaria: product?.icms_situacao_tributaria || '102',
+              ...(settings.focusNfeTaxReformActive ? {
+                ibs_cbs_base_calculo: baseCalculo,
+                cbs_aliquota: Number(settings.focusNfeCbsAliquot ?? 0.90),
+                ibs_aliquota: Number(settings.focusNfeIbsAliquot ?? 0.10)
+              } : {})
+            };
+          });
+        })(),
         formas_pagamento: [
           {
             forma_pagamento: group.paymentMethod === 'DINHEIRO' ? '01' : 
@@ -643,7 +662,9 @@ const OrdersList: React.FC<Props> = ({ orders, updateStatus, products, addOrder,
                 </div>
                 <div className="text-right">
                   {group.discountAmount ? (
-                    <p className="text-[10px] font-bold text-green-600 leading-none mb-1">Desconto: -R$ {group.discountAmount.toFixed(2)}</p>
+                    <p className="text-[10px] font-bold text-green-600 leading-none mb-1" title={group.couponApplied || 'Desconto'}>
+                      {group.couponApplied?.includes('Desconto Manual') ? 'Desc. PDV' : 'Desconto'}: -R$ {group.discountAmount.toFixed(2)}
+                    </p>
                   ) : null}
                   {group.serviceFee ? (
                     <p className="text-[10px] font-bold text-gray-500 leading-none mb-1">Comissão: R$ {group.serviceFee.toFixed(2)}</p>
@@ -847,7 +868,7 @@ const OrdersList: React.FC<Props> = ({ orders, updateStatus, products, addOrder,
               )}
 
               <div style={{ borderTop: '1px solid #000', padding: '3mm 0', textAlign: 'right' }}>
-                  <p style={{ fontSize: '9pt' }}>SUBTOTAL: R$ {(printOrder.total + (printOrder.discountAmount || 0) - (printOrder.deliveryFee || 0) - (printOrder.serviceFee || 0)).toFixed(2)}</p>
+                  <p style={{ fontSize: '9pt' }}>SUBTOTAL: R$ {(printOrder.total + (printOrder.discountAmount || 0) - (printOrder.deliveryFee || 0) - (printOrder.serviceFee || 0) - (printOrder.cardFee || 0)).toFixed(2)}</p>
                   {printOrder.discountAmount ? (
                     <p style={{ fontSize: '9pt', color: '#000' }}>DESCONTO ({printOrder.couponApplied || 'CUPOM'}): -R$ {printOrder.discountAmount.toFixed(2)}</p>
                   ) : null}

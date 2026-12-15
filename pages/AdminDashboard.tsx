@@ -303,6 +303,7 @@ const AdminDashboard: React.FC<Props> = ({ orders, products, settings, storeId, 
 
     let cashbackTotal = 0;
     let couponDiscountsTotal = 0;
+    let manualDiscountsTotal = 0;
     let rouletteDiscountsTotal = 0;
     let rouletteItemsCostTotal = 0;
     let totalCardFees = 0;
@@ -317,9 +318,13 @@ const AdminDashboard: React.FC<Props> = ({ orders, products, settings, storeId, 
     filteredOrders
       .filter(o => o.status !== 'CANCELADO' && o.status !== 'PREPARANDO')
       .forEach(order => {
-        couponDiscountsTotal += Number(order.discountAmount || 0);
+        const orderDiscountAmt = Number(order.discountAmount || 0);
+        couponDiscountsTotal += orderDiscountAmt;
         if (order.couponApplied?.startsWith('Roleta')) {
-          rouletteDiscountsTotal += Number(order.discountAmount || 0);
+          rouletteDiscountsTotal += orderDiscountAmt;
+        }
+        if (order.couponApplied?.includes('Desconto Manual')) {
+          manualDiscountsTotal += orderDiscountAmt;
         }
 
         let orderDebitFees = 0;
@@ -407,6 +412,7 @@ const AdminDashboard: React.FC<Props> = ({ orders, products, settings, storeId, 
       productsProfitDetails,
       cashbackTotal,
       couponDiscountsTotal,
+      manualDiscountsTotal,
       rouletteDiscountsTotal,
       rouletteItemsCostTotal,
       totalCardFees,
@@ -664,7 +670,8 @@ const AdminDashboard: React.FC<Props> = ({ orders, products, settings, storeId, 
                                                 </div>
 
                                                 <div class="explanation-box">
-                                                    * Os descontos de cupons e promoções aplicados aos itens totalizaram <strong>R$ ${profitData.couponDiscountsTotal.toFixed(2)}</strong> neste período e já foram deduzidos diretamente do faturamento de cada pedido. O Cashback utilizado funcionou como meio de pagamento e foi deduzido no Faturamento Líquido e Lucro Líquido Real.
+                                                    * Os descontos totais (cupons, promoções e descontos manuais no PDV) totalizaram <strong>R$ ${profitData.couponDiscountsTotal.toFixed(2)}</strong> neste período e já foram deduzidos diretamente do faturamento de cada pedido. O Cashback utilizado funcionou como meio de pagamento e foi deduzido no Faturamento Líquido e Lucro Líquido Real.
+                                                     ${profitData.manualDiscountsTotal > 0 ? `<br />* Os descontos manuais concedidos no PDV totalizaram <strong>R$ ${profitData.manualDiscountsTotal.toFixed(2)}</strong>.` : ''}
                                                      ${profitData.rouletteDiscountsTotal > 0 ? `<br />* Os descontos concedidos pela Roleta de Sorteios totalizaram <strong>R$ ${profitData.rouletteDiscountsTotal.toFixed(2)}</strong>.` : ''}
                                                      ${profitData.rouletteItemsCostTotal > 0 ? `<br />* O custo de brindes entregues pela Roleta de Sorteios totalizou <strong>R$ ${profitData.rouletteItemsCostTotal.toFixed(2)}</strong>.` : ''}
                                                 </div>
@@ -741,8 +748,13 @@ const AdminDashboard: React.FC<Props> = ({ orders, products, settings, storeId, 
                         Demonstrativo de Promoções e Fidelidade:
                     </div>
                     <p>
-                        • <strong>Descontos de Promoções/Cupons</strong>: Totalizaram <strong>R$ {profitData.couponDiscountsTotal.toFixed(2)}</strong> no período filtrado. Como as promoções reduzem o preço unitário do produto ao ser lançado no carrinho, elas já estão deduzidas diretamente de forma automática do faturamento do pedido.
+                        • <strong>Descontos de Promoções/Cupons e PDV</strong>: Totalizaram <strong>R$ {profitData.couponDiscountsTotal.toFixed(2)}</strong> no período filtrado. Como os descontos reduzem o valor líquido cobrado no pedido, eles já estão deduzidos automaticamente do faturamento bruto e do lucro.
                     </p>
+                    {profitData.manualDiscountsTotal > 0 && (
+                      <p>
+                          • <strong>Descontos Manuais (PDV)</strong>: Totalizaram <strong>R$ {profitData.manualDiscountsTotal.toFixed(2)}</strong> em descontos concedidos manualmente no fechamento de vendas no PDV (já deduzidos do faturamento).
+                      </p>
+                    )}
                     <p>
                         • <strong>Cashback</strong>: Totalizou <strong>R$ {profitData.cashbackTotal.toFixed(2)}</strong> de saldo utilizado como pagamento pelos clientes. Ele funciona como um desconto de fidelidade oferecido pela loja, sendo por isso deduzido integralmente do faturamento líquido e do Lucro Líquido Real da loja.
                     </p>

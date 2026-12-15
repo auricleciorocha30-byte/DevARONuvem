@@ -18,7 +18,8 @@ import {
   Edit2,
   Save,
   X,
-  RotateCcw
+  RotateCcw,
+  Percent
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 
@@ -161,11 +162,18 @@ const WaitstaffManagement: React.FC<Props> = ({ currentStore, settings, onUpdate
               onChange={() => togglePermission('canWaitstaffFinishOrder')}
             />
             <PermissionCard 
-              title="Cancelar/Excluir Itens" 
-              description="Permite que o atendente cancele pedidos ou remova itens."
+              title="Cancelar/Excluir Itens e Pedidos" 
+              description="Permite que o atendente cancele, exclua pedidos ou remova itens."
               icon={<XCircle className="text-red-500" />}
               checked={settings.canWaitstaffCancelItems}
               onChange={() => togglePermission('canWaitstaffCancelItems')}
+            />
+            <PermissionCard 
+              title="Alterar Pedidos Lançados" 
+              description="Permite que o atendente altere itens, quantidades ou dados de pedidos já lançados."
+              icon={<Edit2 className="text-amber-500" />}
+              checked={!!settings.canWaitstaffEditOrders}
+              onChange={() => togglePermission('canWaitstaffEditOrders')}
             />
             <PermissionCard 
               title="Devolução/Estorno" 
@@ -174,6 +182,69 @@ const WaitstaffManagement: React.FC<Props> = ({ currentStore, settings, onUpdate
               checked={!!settings.canWaitstaffRefund}
               onChange={() => togglePermission('canWaitstaffRefund')}
             />
+            <div className={`p-5 rounded-3xl border-2 transition-all ${settings.canWaitstaffGiveDiscount ? 'border-amber-200 bg-amber-50/30' : 'border-gray-50 bg-gray-50/50'}`}>
+              <div className="flex items-center justify-between mb-3">
+                <div className="w-10 h-10 rounded-xl bg-white shadow-sm flex items-center justify-center">
+                  <Percent className="text-amber-500" />
+                </div>
+                <Switch
+                  checked={!!settings.canWaitstaffGiveDiscount}
+                  onChange={(checked) => {
+                    const currentLimit = settings.waitstaffMaxDiscountPercent;
+                    onUpdateSettings({
+                      ...settings,
+                      canWaitstaffGiveDiscount: checked,
+                      waitstaffMaxDiscountPercent: checked
+                        ? (currentLimit && currentLimit > 0 ? currentLimit : 10)
+                        : currentLimit
+                    });
+                  }}
+                />
+              </div>
+              <h3 className="font-bold text-gray-800 text-sm mb-1">Desconto Manual no PDV</h3>
+              <p className="text-[10px] text-gray-500 leading-tight">
+                Permite que o atendente aplique desconto manual ao finalizar uma venda no PDV.
+              </p>
+              {settings.canWaitstaffGiveDiscount ? (
+                <div className="mt-3 pt-3 border-t border-amber-200/60 flex flex-col gap-2">
+                  <div className="flex items-center justify-between gap-3">
+                    <label className="text-[11px] font-bold text-amber-900">
+                      Alçada máxima sem gerente:
+                    </label>
+                    <div className="relative w-24 shrink-0">
+                      <input
+                        type="number"
+                        min="0"
+                        max="100"
+                        step="1"
+                        value={settings.waitstaffMaxDiscountPercent ?? 10}
+                        onChange={(e) => {
+                          const raw = parseFloat(e.target.value);
+                          const clamped = isNaN(raw) ? 0 : Math.min(100, Math.max(0, raw));
+                          onUpdateSettings({
+                            ...settings,
+                            waitstaffMaxDiscountPercent: clamped
+                          });
+                        }}
+                        className="w-full py-1.5 pl-2.5 pr-6 text-sm font-black text-right bg-white border border-amber-200 rounded-xl outline-none focus:ring-2 focus:ring-amber-400"
+                      />
+                      <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs font-bold text-gray-400">%</span>
+                    </div>
+                  </div>
+                  <p className="text-[10px] text-amber-800 font-medium leading-tight">
+                    {(settings.waitstaffMaxDiscountPercent ?? 0) >= 100
+                      ? 'Liberado até 100% sem senha de gerente.'
+                      : (settings.waitstaffMaxDiscountPercent ?? 0) > 0
+                        ? `Até ${settings.waitstaffMaxDiscountPercent}% o atendente aplica direto; acima disso exigirá senha de gerente.`
+                        : 'Alçada em 0%: qualquer desconto exigirá senha de gerente.'}
+                  </p>
+                </div>
+              ) : (
+                <p className="mt-2.5 text-[10px] font-bold text-orange-700 bg-orange-50 px-2.5 py-1.5 rounded-xl border border-orange-100">
+                  Bloqueado para atendentes: exigirá senha de Gerente para aplicar descontos no PDV.
+                </p>
+              )}
+            </div>
           </div>
         </section>
 

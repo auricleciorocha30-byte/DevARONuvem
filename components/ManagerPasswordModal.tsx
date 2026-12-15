@@ -6,7 +6,7 @@ interface ManagerPasswordModalProps {
   isOpen: boolean;
   onClose: () => void;
   storeId: string;
-  onSuccess: () => void;
+  onSuccess: (manager?: { id: string; name: string }) => void;
   title: string;
   actionDescription?: string;
 }
@@ -36,7 +36,7 @@ export default function ManagerPasswordModal({
       // Query waitstaff for GERENTE with matching password in this store
       const { data, error } = await supabase
         .from('waitstaff')
-        .select('id')
+        .select('id, name')
         .eq('store_id', storeId)
         .eq('role', 'GERENTE')
         .eq('password', password)
@@ -46,7 +46,7 @@ export default function ManagerPasswordModal({
 
       if (data && data.length > 0) {
         // Found a manager with this password! Successful override.
-        onSuccess();
+        onSuccess({ id: data[0].id, name: data[0].name });
         setPassword('');
         onClose();
       } else {

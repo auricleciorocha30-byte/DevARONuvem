@@ -225,7 +225,10 @@ export interface StoreSettings {
   commandCount?: number;
   canWaitstaffFinishOrder: boolean;
   canWaitstaffCancelItems: boolean;
+  canWaitstaffEditOrders?: boolean;
   canWaitstaffRefund?: boolean;
+  canWaitstaffGiveDiscount?: boolean;
+  waitstaffMaxDiscountPercent?: number;
   thermalPrinterWidth: '80mm' | '58mm';
   printWidthPx?: number;
   address?: string;

@@ -1207,13 +1207,166 @@ function StoreContext() {
       // Local check if ID is local_ but usually we update persisted ones
       if (id.startsWith('local_')) return;
 
+      if (updates.items) {
+        const { data: latestOrderData } = await supabase.from('orders').select('*').eq('id', id).maybeSingle();
+        if (latestOrderData) {
+          const existingOrder = mapOrderFromDb(latestOrderData);
+          if (existingOrder.stockDeducted !== false && existingOrder.status !== 'CANCELADO') {
+            const stockDelta = new Map<string, number>();
+
+            // Restore old items
+            for (const oldItem of (existingOrder.items || [])) {
+              const targetProductId = oldItem.originalProductId || oldItem.productId;
+              const prodObj = products.find(p => p.id === targetProductId);
+              const qtyToAdd = Number(oldItem.quantity || 0);
+              if (prodObj && prodObj.isCombo && prodObj.comboItems) {
+                for (const comboOf of getComboItems(prodObj.comboItems)) {
+                  const subId = comboOf.productId;
+                  stockDelta.set(subId, (stockDelta.get(subId) || 0) + (Number(comboOf.quantity || 1) * qtyToAdd));
+                }
+              } else {
+                stockDelta.set(targetProductId, (stockDelta.get(targetProductId) || 0) + qtyToAdd);
+              }
+              if (oldItem.complements && oldItem.complements.length > 0) {
+                for (const cp of oldItem.complements) {
+                  stockDelta.set(cp.itemId, (stockDelta.get(cp.itemId) || 0) + (Number(cp.quantity || 0) * qtyToAdd));
+                }
+              }
+            }
+
+            // Deduct new items
+            for (const newItem of updates.items) {
+              const targetProductId = newItem.originalProductId || newItem.productId;
+              const prodObj = products.find(p => p.id === targetProductId);
+              const qtyToSub = Number(newItem.quantity || 0);
+              if (prodObj && prodObj.isCombo && prodObj.comboItems) {
+                for (const comboOf of getComboItems(prodObj.comboItems)) {
+                  const subId = comboOf.productId;
+                  stockDelta.set(subId, (stockDelta.get(subId) || 0) - (Number(comboOf.quantity || 1) * qtyToSub));
+                }
+              } else {
+                stockDelta.set(targetProductId, (stockDelta.get(targetProductId) || 0) - qtyToSub);
+              }
+              if (newItem.complements && newItem.complements.length > 0) {
+                for (const cp of newItem.complements) {
+                  stockDelta.set(cp.itemId, (stockDelta.get(cp.itemId) || 0) - (Number(cp.quantity || 0) * qtyToSub));
+                }
+              }
+            }
+
+            for (const [k, v] of Array.from(stockDelta.entries())) {
+              if (Math.abs(v) < 0.0001) stockDelta.delete(k);
+            }
+
+            if (stockDelta.size > 0) {
+              const updatedMap = await supabase.batchStockUpdates(stockDelta);
+              if (updatedMap.size > 0) {
+                setProducts(prev => prev.map(p => {
+                  const updated = updatedMap.get(p.id);
+                  return updated ? { ...p, stock: updated.stock } : p;
+                }));
+              }
+            }
+          }
+        }
+      }
+
       const { error } = await supabase.from('orders').eq('id', id).update(updates);
       if (error) throw error;
-      setOrders(prev => prev.map(o => o.id === id ? { ...o, ...updates } : o));
+      setOrders(prev => {
+        const updated = prev.map(o => o.id === id ? { ...o, ...updates } : o);
+        ordersRef.current = updated;
+        if (currentStore?.id) {
+          try {
+            localStorage.setItem(`${ORDERS_CACHE_KEY}_${currentStore.id}`, JSON.stringify(updated));
+          } catch {}
+        }
+        return updated;
+      });
     } catch (err) {
       console.error("Erro ao atualizar pedido:", err);
+      throw err;
     }
-  }, []);
+  }, [products, currentStore?.id, mapOrderFromDb]);
+
+  const deleteOrder = useCallback(async (rawId: string) => {
+    const id = String(rawId);
+    try {
+      if (!id.startsWith('local_')) {
+        const { data: latestOrderData } = await supabase.from('orders').select('*').eq('id', id).maybeSingle();
+        const order = latestOrderData ? mapOrderFromDb(latestOrderData) : ordersRef.current.find(o => String(o.id) === id);
+
+        const { error } = await supabase.from('orders').eq('id', id).delete();
+        if (error) throw error;
+
+        if (order && order.status !== 'CANCELADO') {
+          if (order.stockDeducted !== false) {
+            const stockRestoration = new Map<string, number>();
+            for (const item of (order.items || [])) {
+              const targetProductId = item.originalProductId || item.productId;
+              const prodObj = products.find(p => p.id === targetProductId);
+              if (prodObj && prodObj.isCombo && prodObj.comboItems) {
+                for (const comboOf of getComboItems(prodObj.comboItems)) {
+                  const subId = comboOf.productId;
+                  stockRestoration.set(subId, (stockRestoration.get(subId) || 0) + (Number(comboOf.quantity || 1) * Number(item.quantity || 1)));
+                }
+              } else {
+                stockRestoration.set(targetProductId, (stockRestoration.get(targetProductId) || 0) + Number(item.quantity || 0));
+              }
+              if (item.complements && item.complements.length > 0) {
+                for (const cp of item.complements) {
+                  stockRestoration.set(cp.itemId, (stockRestoration.get(cp.itemId) || 0) + (Number(cp.quantity || 0) * Number(item.quantity || 0)));
+                }
+              }
+            }
+            if (stockRestoration.size > 0) {
+              const updatedMap = await supabase.batchStockUpdates(stockRestoration);
+              if (updatedMap.size > 0) {
+                setProducts(prev => prev.map(p => {
+                  const updated = updatedMap.get(p.id);
+                  return updated ? { ...p, stock: updated.stock } : p;
+                }));
+              }
+            }
+          }
+
+          if (order.customerId && settings?.isCashbackActive) {
+            try {
+              const payments = JSON.parse(order.paymentDetails || '[]');
+              const cashbackUsed = payments.find((p: any) => p.method === 'CASHBACK')?.amount || 0;
+              const cashbackPercentage = Number(settings.cashbackPercentage) || 0;
+              const cashbackEarned = Number(order.total) * (cashbackPercentage / 100);
+
+              if (cashbackEarned > 0 || cashbackUsed > 0) {
+                const { data: customerData } = await supabase.from('customers').eq('id', order.customerId).maybeSingle();
+                if (customerData) {
+                  const currentPoints = Number(customerData.points || 0);
+                  const newPoints = Math.max(0, currentPoints - cashbackEarned + cashbackUsed);
+                  await supabase.from('customers').eq('id', order.customerId).update({ points: newPoints });
+                }
+              }
+            } catch (e) {
+              console.error("Erro ao reverter cashback ao excluir pedido:", e);
+            }
+          }
+        }
+      }
+
+      setOrders(prev => {
+        const updated = prev.filter(o => String(o.id) !== id);
+        ordersRef.current = updated;
+        if (currentStore?.id) {
+          try {
+            localStorage.setItem(`${ORDERS_CACHE_KEY}_${currentStore.id}`, JSON.stringify(updated));
+          } catch {}
+        }
+        return updated;
+      });
+    } catch (err) {
+      console.error("Erro ao excluir pedido:", err);
+      throw err;
+    }
+  }, [products, settings?.isCashbackActive, settings?.cashbackPercentage, currentStore?.id, mapOrderFromDb]);
 
   const handleUpdateSettings = async (newSettings: StoreSettings) => {
     if (currentStore) {
@@ -1367,7 +1520,7 @@ function StoreContext() {
       <Routes>
       <Route path="/atendimento" element={
         adminUser && (adminUser.role === 'ATENDENTE' || adminUser.role === 'GERENTE') && adminUser.store_id === currentStore?.id ? (
-          <AttendantPanel adminUser={adminUser} orders={orders} settings={settings} onSelectTable={setActiveTable} updateStatus={updateOrderStatus} onLogout={() => handleSetUser(null)} isOffline={isOffline} />
+          <AttendantPanel adminUser={adminUser} orders={orders} products={products} settings={settings} onSelectTable={setActiveTable} updateStatus={updateOrderStatus} updateOrder={updateOrder} deleteOrder={deleteOrder} onLogout={() => handleSetUser(null)} isOffline={isOffline} />
         ) : (
           <Navigate to={`/login${lojaParam}${lojaParam ? '&' : '?'}role=atendente&target=/atendimento`} replace />
         )
