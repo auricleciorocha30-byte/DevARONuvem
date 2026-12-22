@@ -4449,13 +4449,14 @@ const DigitalMenu: React.FC<Props> = ({ storeId, products, categories: externalC
                     { id: '4', label: 'Brinde da Loja! 🎁', type: 'try_again', value: 0, probability: 10 },
                   ];
 
-                  // 1. Escolher prêmio com base na probabilidade
-                  const rand = Math.random() * 100;
+                  // 1. Escolher prêmio com base na probabilidade (normalizado para funcionar mesmo se a soma != 100%)
+                  const totalProb = prizes.reduce((acc: number, p: any) => acc + Math.max(0, Number(p.probability) || 0), 0);
+                  const rand = Math.random() * (totalProb > 0 ? totalProb : 100);
                   let cumulative = 0;
                   let selectedPrize = prizes[prizes.length - 1];
                   let selectedIndex = prizes.length - 1;
                   for (let i = 0; i < prizes.length; i++) {
-                    cumulative += Number(prizes[i].probability) || 0;
+                    cumulative += Math.max(0, Number(prizes[i].probability) || 0);
                     if (rand <= cumulative) {
                       selectedPrize = prizes[i];
                       selectedIndex = i;
@@ -4478,9 +4479,9 @@ const DigitalMenu: React.FC<Props> = ({ storeId, products, categories: externalC
 
                     // Aplicar prêmio
                     if (selectedPrize.type === 'discount') {
-                      setRouletteDiscountPercentage(selectedPrize.value);
+                      setRouletteDiscountPercentage(Number(selectedPrize.value) || 0);
                     } else if (selectedPrize.type === 'item' && selectedPrize.productId) {
-                      const prizeProduct = products.find(p => p.id === selectedPrize.productId);
+                      const prizeProduct = products.find(p => String(p.id) === String(selectedPrize.productId));
                       if (prizeProduct) {
                         const prizeItem: OrderItem = {
                           productId: `${prizeProduct.id}_roulette_prize`,
@@ -4512,7 +4513,11 @@ const DigitalMenu: React.FC<Props> = ({ storeId, products, categories: externalC
                   <p className="text-lg font-black text-emerald-600 mt-1 break-words leading-snug">{roulettePrizeWon.label}</p>
                   <p className="text-[11px] text-gray-500 mt-2">
                     {roulettePrizeWon.type === 'discount' && 'O desconto foi aplicado diretamente ao subtotal da sua sacola!'}
-                    {roulettePrizeWon.type === 'item' && 'O item grátis foi adicionado à sua sacola sem custos!'}
+                    {roulettePrizeWon.type === 'item' && (
+                      cart.some(item => item.isRoulettePrize)
+                        ? 'O item grátis foi adicionado à sua sacola sem custos!'
+                        : 'Este brinde não está vinculado a um produto disponível no momento.'
+                    )}
                     {roulettePrizeWon.type === 'try_again' && 'Mais sorte na próxima compra! Continue com o seu pedido.'}
                   </p>
                 </div>

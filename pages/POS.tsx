@@ -5053,7 +5053,11 @@ export default function POS({ storeId, user, settings, orders, products: propPro
                                 <span className="text-gray-500 text-[9px] uppercase font-black tracking-wider">
                                   {rouletteDiscountPercentagePos > 0 
                                     ? `Desconto de ${rouletteDiscountPercentagePos}%`
-                                    : `Prêmio: ${cart.find(item => item.isRoulettePrize)?.name || 'Produto Grátis'}`
+                                    : cart.some(isRoulettePrizeItem)
+                                      ? `Prêmio: ${getCleanItemName(cart.find(isRoulettePrizeItem)?.name || '') || 'Brinde'}`
+                                      : roulettePrizeWonPos?.type === 'try_again'
+                                        ? `Sem prêmio (${roulettePrizeWonPos.label})`
+                                        : 'Brinde não vinculado a produto'
                                   }
                                 </span>
                               </div>
@@ -5683,13 +5687,14 @@ export default function POS({ storeId, user, settings, orders, products: propPro
                     { id: '4', label: 'Brinde da Loja! 🎁', type: 'try_again', value: 0, probability: 10 },
                   ];
 
-                  // Escolher prêmio com base na probabilidade
-                  const rand = Math.random() * 100;
+                  // Escolher prêmio com base na probabilidade (normalizado para funcionar mesmo se a soma != 100%)
+                  const totalProb = prizes.reduce((acc: number, p: any) => acc + Math.max(0, Number(p.probability) || 0), 0);
+                  const rand = Math.random() * (totalProb > 0 ? totalProb : 100);
                   let cumulative = 0;
                   let selectedPrize = prizes[prizes.length - 1];
                   let selectedIndex = prizes.length - 1;
                   for (let i = 0; i < prizes.length; i++) {
-                    cumulative += Number(prizes[i].probability) || 0;
+                    cumulative += Math.max(0, Number(prizes[i].probability) || 0);
                     if (rand <= cumulative) {
                       selectedPrize = prizes[i];
                       selectedIndex = i;
@@ -5712,9 +5717,9 @@ export default function POS({ storeId, user, settings, orders, products: propPro
 
                     // Aplicar prêmio
                     if (selectedPrize.type === 'discount') {
-                      setRouletteDiscountPercentagePos(selectedPrize.value);
+                      setRouletteDiscountPercentagePos(Number(selectedPrize.value) || 0);
                     } else if (selectedPrize.type === 'item' && selectedPrize.productId) {
-                      const prizeProduct = products.find(p => p.id === selectedPrize.productId);
+                      const prizeProduct = products.find(p => String(p.id) === String(selectedPrize.productId));
                       if (prizeProduct) {
                         const prizeItem: OrderItem = {
                           productId: `${prizeProduct.id}_roulette_prize`,
@@ -5746,8 +5751,12 @@ export default function POS({ storeId, user, settings, orders, products: propPro
                   <p className="text-lg font-black text-emerald-600 mt-1 break-words leading-snug">{roulettePrizeWonPos.label}</p>
                   <p className="text-[11px] text-gray-500 mt-2">
                     {roulettePrizeWonPos.type === 'discount' && 'O desconto foi aplicado diretamente ao total da venda!'}
-                    {roulettePrizeWonPos.type === 'item' && 'O item grátis foi adicionado como brinde (R$ 0.00) ao pedido!'}
-                    {roulettePrizeWonPos.type === 'try_again' && 'Nenhum prêmio sorteado para este giro. Prossiga com o checkout.'}
+                    {roulettePrizeWonPos.type === 'item' && (
+                      cart.some(isRoulettePrizeItem)
+                        ? 'O item grátis foi adicionado como brinde (R$ 0,00) ao pedido e será destacado na impressão!'
+                        : '⚠️ Atenção: este prêmio não possui um produto válido vinculado em Ajustes > Roleta. Vincule o produto para que ele entre no pedido e no cupom.'
+                    )}
+                    {roulettePrizeWonPos.type === 'try_again' && 'Este item está configurado como "Sem Prêmio" (Tente Novamente) e não é adicionado ao pedido nem ao cupom.'}
                   </p>
                 </div>
                 

@@ -252,7 +252,7 @@ const StoreSettingsPage: React.FC<Props> = ({ settings, products, onSave, storeI
   const handleStartAddPrize = () => {
     setEditingPrizeId(null);
     setPrizeLabel('');
-    setPrizeType('try_again');
+    setPrizeType('item');
     setPrizeValue(0);
     setPrizeProductId('');
     setPrizeProbability(10);
@@ -277,6 +277,14 @@ const StoreSettingsPage: React.FC<Props> = ({ settings, products, onSave, storeI
   const handleSavePrize = () => {
     if (!prizeLabel.trim()) {
       alert("Por favor, digite o nome do prêmio.");
+      return;
+    }
+    if (prizeType === 'discount' && (!Number(prizeValue) || Number(prizeValue) <= 0)) {
+      alert("Por favor, informe uma porcentagem de desconto maior que zero.");
+      return;
+    }
+    if (prizeType === 'item' && !prizeProductId) {
+      alert("Por favor, selecione o produto grátis vinculado a este brinde para que ele seja adicionado ao pedido e impresso no cupom.");
       return;
     }
     if (prizeProbability <= 0 || prizeProbability > 100) {
@@ -1405,9 +1413,14 @@ const StoreSettingsPage: React.FC<Props> = ({ settings, products, onSave, storeI
                       { id: '3', label: 'Tente Novamente 🍀', type: 'try_again', value: 0, probability: 50 },
                       { id: '4', label: 'Brinde da Loja! 🎁', type: 'try_again', value: 0, probability: 10 },
                     ]).map((prize) => {
+                      const linkedProduct = prize.type === 'item' ? products.find(p => String(p.id) === String(prize.productId)) : null;
+                      const normalizedLabel = String(prize.label || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+                      const looksLikeRealPrize = !/(tente|novamente|sem premio|nao foi|mais sorte)/i.test(normalizedLabel);
+                      const isSuspiciousTryAgain = prize.type === 'try_again' && looksLikeRealPrize;
+                      const isMissingProduct = prize.type === 'item' && !linkedProduct;
                       return (
-                        <div key={prize.id} className="flex items-center justify-between p-3 bg-white border border-gray-100 rounded-xl hover:border-gray-200 transition-colors">
-                          <div className="flex flex-col min-w-0">
+                        <div key={prize.id} className={`flex items-center justify-between p-3 bg-white border rounded-xl transition-colors ${isSuspiciousTryAgain || isMissingProduct ? 'border-amber-300 bg-amber-50/40' : 'border-gray-100 hover:border-gray-200'}`}>
+                          <div className="flex flex-col min-w-0 pr-2">
                             <span className="text-sm font-bold text-gray-800 flex items-center gap-1.5">
                               {prize.type === 'discount' && <Percent size={14} className="text-emerald-500" />}
                               {prize.type === 'item' && <ShoppingBag size={14} className="text-blue-500" />}
@@ -1416,10 +1429,20 @@ const StoreSettingsPage: React.FC<Props> = ({ settings, products, onSave, storeI
                             </span>
                             <span className="text-[10px] text-gray-400 mt-0.5">
                               {prize.type === 'discount' && `Desconto de ${prize.value}%`}
-                              {prize.type === 'item' && `Produto Grátis: ${products.find(p => p.id === prize.productId)?.name || 'Produto Removido'}`}
+                              {prize.type === 'item' && `Produto Grátis: ${linkedProduct?.name || 'Produto Removido / Não Selecionado'}`}
                               {prize.type === 'try_again' && `Sem prêmio / Sorte de novo`}
                               {` • Chance: ${prize.probability}%`}
                             </span>
+                            {isSuspiciousTryAgain && (
+                              <span className="text-[10px] font-bold text-amber-700 mt-1">
+                                ⚠️ Configurado como &quot;Sem Prêmio&quot; — não entra no pedido nem no cupom. Clique em Editar e escolha Produto Grátis ou Desconto.
+                              </span>
+                            )}
+                            {isMissingProduct && (
+                              <span className="text-[10px] font-bold text-red-600 mt-1">
+                                ⚠️ Produto do brinde não encontrado — clique em Editar e vincule um produto válido.
+                              </span>
+                            )}
                           </div>
                           
                           <div className="flex items-center gap-1.5 shrink-0">
@@ -1461,7 +1484,7 @@ const StoreSettingsPage: React.FC<Props> = ({ settings, products, onSave, storeI
                         {totalProb === 100 ? (
                           <span>✅ Soma das Probabilidades: 100% (Configuração correta!)</span>
                         ) : (
-                          <span>⚠️ Soma das Probabilidades: {totalProb}% (Deve ser exatamente 100% para funcionar.)</span>
+                          <span>⚠️ Soma das Probabilidades: {totalProb}% (O sorteio está ajustado proporcionalmente, mas recomendamos ajustar para 100%.)</span>
                         )}
                       </div>
                     );
