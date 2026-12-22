@@ -97,7 +97,11 @@ const OrdersList: React.FC<Props> = ({ orders, updateStatus, products, addOrder,
         if (groupsMap.has(key)) {
             const existing = groupsMap.get(key)!;
             order.items.forEach(newItem => {
-                const existingItem = existing.items.find(i => i.productId === newItem.productId);
+                const isNewPrize = Boolean(newItem.isRoulettePrize) || /\((?:pr[eê]mio|brinde)\s+roleta\)/i.test(String(newItem.name || ''));
+                const existingItem = existing.items.find(i => {
+                    const isExistingPrize = Boolean(i.isRoulettePrize) || /\((?:pr[eê]mio|brinde)\s+roleta\)/i.test(String(i.name || ''));
+                    return i.productId === newItem.productId && isExistingPrize === isNewPrize;
+                });
                 if (existingItem) {
                     existingItem.quantity += newItem.quantity;
                 } else {
@@ -194,7 +198,7 @@ const OrdersList: React.FC<Props> = ({ orders, updateStatus, products, addOrder,
           let distributedDiscount = 0;
 
           return group.items.map((item, index) => {
-            const product = products.find(p => p.id === item.productId);
+            const product = products.find(p => p.id === (item.originalProductId || item.productId));
             const itemBruto = +(Number(item.price || 0) * Number(item.quantity || 0)).toFixed(2);
             let itemDiscount = 0;
             if (totalDiscountNfce > 0 && itemsSubtotalNfce > 0) {
@@ -846,16 +850,29 @@ const OrdersList: React.FC<Props> = ({ orders, updateStatus, products, addOrder,
               <div style={{ borderTop: '1px dashed #000', padding: '2mm 0' }}>
                   <table style={{ width: '100%', borderCollapse: 'collapse' }}>
                     <tbody>
-                      {printOrder.items.map((it, i) => (
+                      {printOrder.items.map((it, i) => {
+                        const isPrize = Boolean(it.isRoulettePrize) || /\((?:pr[eê]mio|brinde)\s+roleta\)/i.test(String(it.name || ''));
+                        const cleanName = isPrize ? String(it.name || '').replace(/\s*\((?:Pr[eê]mio|Brinde)\s+Roleta\)\s*/gi, '').trim() : it.name;
+                        return (
                         <React.Fragment key={i}>
                             <tr>
                               <td style={{ fontSize: '9pt', padding: '1.5mm 0 0 0' }}>
-                                {it.isByWeight ? `${it.quantity.toFixed(3)}kg` : `${it.quantity}x`} {it.name.toUpperCase()}
+                                {it.isByWeight ? `${it.quantity.toFixed(3)}kg` : `${it.quantity}x`} {cleanName.toUpperCase()}
                               </td>
-                              <td style={{ textAlign: 'right', fontSize: '9pt', padding: '1.5mm 0 0 0' }}>{(it.price * it.quantity).toFixed(2)}</td>
+                              <td style={{ textAlign: 'right', fontSize: '9pt', padding: '1.5mm 0 0 0' }}>
+                                {isPrize && Number(it.price || 0) === 0 ? 'GRÁTIS' : (it.price * it.quantity).toFixed(2)}
+                              </td>
                             </tr>
+                            {isPrize && (
+                              <tr>
+                                <td colSpan={2} style={{ fontSize: '8pt', fontWeight: 'bold', paddingLeft: '2mm', paddingBottom: '1mm' }}>
+                                  ★ BRINDE DA ROLETA (GRÁTIS)
+                                </td>
+                              </tr>
+                            )}
                         </React.Fragment>
-                      ))}
+                        );
+                      })}
                     </tbody>
                   </table>
               </div>
@@ -871,7 +888,18 @@ const OrdersList: React.FC<Props> = ({ orders, updateStatus, products, addOrder,
                   <p style={{ fontSize: '9pt' }}>SUBTOTAL: R$ {(printOrder.total + (printOrder.discountAmount || 0) - (printOrder.deliveryFee || 0) - (printOrder.serviceFee || 0) - (printOrder.cardFee || 0)).toFixed(2)}</p>
                   {printOrder.discountAmount ? (
                     <p style={{ fontSize: '9pt', color: '#000' }}>DESCONTO ({printOrder.couponApplied || 'CUPOM'}): -R$ {printOrder.discountAmount.toFixed(2)}</p>
+                  ) : printOrder.couponApplied ? (
+                    <p style={{ fontSize: '8pt', color: '#000' }}>{printOrder.couponApplied}</p>
                   ) : null}
+                  {(() => {
+                    const prizeItems = printOrder.items.filter(it => Boolean(it.isRoulettePrize) || /\((?:pr[eê]mio|brinde)\s+roleta\)/i.test(String(it.name || '')));
+                    if (prizeItems.length === 0) return null;
+                    return (
+                      <p style={{ fontSize: '8pt', fontWeight: 'bold', color: '#000', marginTop: '1mm' }}>
+                        ★ BRINDE ROLETA: {prizeItems.map(pi => `${pi.quantity}x ${String(pi.name || '').replace(/\s*\((?:Pr[eê]mio|Brinde)\s+Roleta\)\s*/gi, '').trim()}`).join(', ')}
+                      </p>
+                    );
+                  })()}
                   {printOrder.serviceFee ? (
                     <p style={{ fontSize: '9pt', color: '#000' }}>COMISSÃO: R$ {printOrder.serviceFee.toFixed(2)}</p>
                   ) : null}

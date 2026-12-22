@@ -591,7 +591,11 @@ const AttendantPanel: React.FC<Props> = ({ adminUser, onSelectTable, orders, pro
                 existing.total += order.total;
                 existing.serviceFee = (existing.serviceFee || 0) + (order.serviceFee || 0);
                 order.items.forEach(newItem => {
-                    const existingItem = existing.items.find(i => i.productId === newItem.productId);
+                    const isNewPrize = Boolean(newItem.isRoulettePrize) || /\((?:pr[eê]mio|brinde)\s+roleta\)/i.test(String(newItem.name || ''));
+                    const existingItem = existing.items.find(i => {
+                        const isExistingPrize = Boolean(i.isRoulettePrize) || /\((?:pr[eê]mio|brinde)\s+roleta\)/i.test(String(i.name || ''));
+                        return i.productId === newItem.productId && isExistingPrize === isNewPrize;
+                    });
                     if (existingItem) {
                         existingItem.quantity += newItem.quantity;
                     } else {
@@ -635,7 +639,11 @@ const AttendantPanel: React.FC<Props> = ({ adminUser, onSelectTable, orders, pro
     
     tableOrders.forEach(order => {
       order.items.forEach(item => {
-        const existing = combinedItems.find(i => i.productId === item.productId);
+        const isItemPrize = Boolean(item.isRoulettePrize) || /\((?:pr[eê]mio|brinde)\s+roleta\)/i.test(String(item.name || ''));
+        const existing = combinedItems.find(i => {
+          const isExistingPrize = Boolean(i.isRoulettePrize) || /\((?:pr[eê]mio|brinde)\s+roleta\)/i.test(String(i.name || ''));
+          return i.productId === item.productId && isExistingPrize === isItemPrize;
+        });
         if (existing) {
           existing.quantity += item.quantity;
         } else {
@@ -2192,14 +2200,26 @@ const AttendantPanel: React.FC<Props> = ({ adminUser, onSelectTable, orders, pro
           <div style={{ borderTop: '1px dashed #000', padding: '2mm 0' }}>
               <table style={{ width: '100%', borderCollapse: 'collapse' }}>
                 <tbody>
-                  {printOrder.items.map((it: any, i: number) => (
+                  {printOrder.items.map((it: any, i: number) => {
+                    const isPrize = Boolean(it.isRoulettePrize) || /\((?:pr[eê]mio|brinde)\s+roleta\)/i.test(String(it.name || ''));
+                    const cleanName = isPrize ? String(it.name || '').replace(/\s*\((?:Pr[eê]mio|Brinde)\s+Roleta\)\s*/gi, '').trim() : it.name;
+                    return (
                     <React.Fragment key={i}>
                         <tr>
                         <td style={{ fontSize: '9pt', padding: '1.5mm 0' }}>
-                            {it.isByWeight ? `${it.quantity.toFixed(3)}kg` : `${it.quantity}x`} {it.name.toUpperCase()}
+                            {it.isByWeight ? `${it.quantity.toFixed(3)}kg` : `${it.quantity}x`} {cleanName.toUpperCase()}
                         </td>
-                        <td style={{ textAlign: 'right', fontSize: '9pt' }}>{(it.price * it.quantity).toFixed(2)}</td>
+                        <td style={{ textAlign: 'right', fontSize: '9pt' }}>
+                            {isPrize && Number(it.price || 0) === 0 ? 'GRÁTIS' : (it.price * it.quantity).toFixed(2)}
+                        </td>
                         </tr>
+                        {isPrize && (
+                          <tr>
+                            <td colSpan={2} style={{ fontSize: '8pt', fontWeight: 'bold', paddingLeft: '2mm', paddingBottom: '1mm' }}>
+                              ★ BRINDE DA ROLETA (GRÁTIS)
+                            </td>
+                          </tr>
+                        )}
                         {it.complements && it.complements.length > 0 && (
                             <tr>
                                 <td colSpan={2} style={{ fontSize: '8pt', paddingBottom: '1mm' }}>
@@ -2215,7 +2235,8 @@ const AttendantPanel: React.FC<Props> = ({ adminUser, onSelectTable, orders, pro
                             </tr>
                         )}
                     </React.Fragment>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
           </div>

@@ -138,6 +138,21 @@ export default function POS({ storeId, user, settings, orders, products: propPro
     setRouletteDiscountPercentagePos(0);
   };
 
+  const isRoulettePrizeItem = (item: any): boolean => {
+    if (!item) return false;
+    if (item.isRoulettePrize === true || item.isRoulettePrize === 1 || item.isRoulettePrize === 'true') return true;
+    const normalizedName = String(item.name || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    return normalizedName.includes('(premio roleta)') || normalizedName.includes('(brinde roleta)');
+  };
+
+  const getCleanItemName = (name: string): string =>
+    String(name || '').replace(/\s*\((?:Pr[eê]mio|Brinde)\s+Roleta\)\s*/gi, '').trim();
+
+  const isSameCartLine = (a: any, b: any): boolean =>
+    a.productId === b.productId &&
+    Boolean(a.isByWeight) === Boolean(b.isByWeight) &&
+    isRoulettePrizeItem(a) === isRoulettePrizeItem(b);
+
   // Estados do Desconto Manual no PDV
   const [manualDiscountType, setManualDiscountType] = useState<'VALUE' | 'PERCENT'>('VALUE');
   const [manualDiscountInput, setManualDiscountInput] = useState<string>('');
@@ -912,7 +927,7 @@ export default function POS({ storeId, user, settings, orders, products: propPro
                     // Stock Check Logic
                     const targetId = item.originalProductId || item.productId;
                     const product = products.find(p => p.id === targetId);
-                    const existingItem = targetCart.find(tc => tc.productId === item.productId && tc.isByWeight === item.isByWeight);
+                    const existingItem = targetCart.find(tc => isSameCartLine(tc, item));
                     const currentQty = existingItem ? existingItem.quantity : 0;
                     
                     let qtyToAdd = item.quantity;
@@ -941,7 +956,7 @@ export default function POS({ storeId, user, settings, orders, products: propPro
                         }
                         
                         if (order.stockDeducted !== false) {
-                            const existingOriginal = newOriginalCart.find(oc => oc.productId === item.productId && oc.isByWeight === item.isByWeight);
+                            const existingOriginal = newOriginalCart.find(oc => isSameCartLine(oc, item));
                             if (existingOriginal) {
                                 existingOriginal.quantity += qtyToAdd;
                                 existingOriginal.originalQuantity = (existingOriginal.originalQuantity || 0) + qtyToAdd;
@@ -1173,7 +1188,7 @@ export default function POS({ storeId, user, settings, orders, products: propPro
               newOriginalCart = [...originalCart];
               
               mappedItems.forEach((item: any) => {
-                  const existingItem = mergedCart.find(tc => tc.productId === item.productId && tc.isByWeight === item.isByWeight);
+                  const existingItem = mergedCart.find(tc => isSameCartLine(tc, item));
                   if (existingItem) {
                       existingItem.quantity += item.quantity;
                       existingItem.originalQuantity = (existingItem.originalQuantity || 0) + item.quantity;
@@ -1182,7 +1197,7 @@ export default function POS({ storeId, user, settings, orders, products: propPro
                   }
                   
                   if (order.stockDeducted !== false) {
-                      const existingOriginal = newOriginalCart.find(oc => oc.productId === item.productId && oc.isByWeight === item.isByWeight);
+                      const existingOriginal = newOriginalCart.find(oc => isSameCartLine(oc, item));
                       if (existingOriginal) {
                           existingOriginal.quantity += item.quantity;
                           existingOriginal.originalQuantity = (existingOriginal.originalQuantity || 0) + item.quantity;
@@ -1605,12 +1620,12 @@ export default function POS({ storeId, user, settings, orders, products: propPro
       const promoPrice = getPromotionalPrice(product, rawPrice);
       let itemPrice = promoPrice !== null ? promoPrice : rawPrice;
 
-      const existing = prev.find(item => item.productId === cartItemId);
+      const existing = prev.find(item => item.productId === cartItemId && !isRoulettePrizeItem(item));
       
       let proposedCart: any[] = [];
       if (existing) {
         proposedCart = prev.map(item => 
-          item.productId === cartItemId 
+          item.productId === cartItemId && !isRoulettePrizeItem(item)
             ? { ...item, quantity: item.quantity + quantity } 
             : item
         );
@@ -3269,9 +3284,24 @@ export default function POS({ storeId, user, settings, orders, products: propPro
   };
 
   const printReceipt = async (order: Order) => {
+    const receiptItems: any[] = typeof order.items === 'string'
+      ? (() => { try { const p = JSON.parse(order.items); return Array.isArray(p) ? p : []; } catch { return []; } })()
+      : (Array.isArray(order.items) ? order.items : []);
+    const prizeItems = receiptItems.filter(isRoulettePrizeItem);
+    const hasRouletteCoupon = Boolean(order.couponApplied && /roleta/i.test(order.couponApplied));
+
     if (settings.usbPrinterVendorId && settings.usbPrinterProductId) {
       try {
         const removeAccents = (str: string) => (str || '').normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+        const wrapLines = (str: string, width = 32): string[] => {
+          const clean = removeAccents(str).trim();
+          if (!clean) return [];
+          const out: string[] = [];
+          for (let i = 0; i < clean.length; i += width) {
+            out.push(clean.slice(i, i + width));
+          }
+          return out;
+        };
         
         let text = "";
         text += removeAccents(settings.storeName).toUpperCase() + "\n";
@@ -3283,15 +3313,36 @@ export default function POS({ storeId, user, settings, orders, products: propPro
         text += `Cliente: ${removeAccents(order.customerName || 'Consumidor')}\n`;
         text += "--------------------------------\n";
         
-        order.items.forEach((item: any) => {
-          const line = `${item.quantity}x ${removeAccents(item.name).substring(0, 20)}`;
-          const price = formatCurrency(item.price * item.quantity);
-          const spaces = Math.max(1, 32 - line.length - price.length);
-          text += line + " ".repeat(spaces) + price + "\n";
+        receiptItems.forEach((item: any) => {
+          const isPrize = isRoulettePrizeItem(item);
+          const itemLabel = removeAccents(isPrize ? getCleanItemName(item.name) : item.name);
+          const qtyPrefix = item.isByWeight ? `${Number(item.quantity || 0).toFixed(3)}kg ` : `${item.quantity}x `;
+          const price = isPrize && Number(item.price || 0) === 0 ? 'GRATIS' : formatCurrency(Number(item.price || 0) * Number(item.quantity || 0));
+          const maxNameWidth = Math.max(8, 32 - qtyPrefix.length - price.length - 1);
+          const fullText = qtyPrefix + itemLabel;
+
+          if (fullText.length <= 32 - price.length - 1) {
+            const spaces = Math.max(1, 32 - fullText.length - price.length);
+            text += fullText + " ".repeat(spaces) + price + "\n";
+          } else {
+            const firstLine = `${qtyPrefix}${itemLabel.substring(0, maxNameWidth)}`;
+            const spaces = Math.max(1, 32 - firstLine.length - price.length);
+            text += firstLine + " ".repeat(spaces) + price + "\n";
+            const rest = itemLabel.substring(maxNameWidth).trim();
+            if (rest) {
+              wrapLines(rest, 30).forEach(l => {
+                text += `  ${l}\n`;
+              });
+            }
+          }
+
+          if (isPrize) {
+            text += `  >> BRINDE DA ROLETA <<\n`;
+          }
         });
         
         text += "--------------------------------\n";
-        const usbItemsSubtotal = (order.items || []).reduce((acc: number, item: any) => acc + (Number(item.price || 0) * Number(item.quantity || 0)), 0);
+        const usbItemsSubtotal = receiptItems.reduce((acc: number, item: any) => acc + (Number(item.price || 0) * Number(item.quantity || 0)), 0);
         if (order.discountAmount && order.discountAmount > 0) {
           const subText = "Subtotal";
           const subVal = formatCurrency(usbItemsSubtotal);
@@ -3302,8 +3353,21 @@ export default function POS({ storeId, user, settings, orders, products: propPro
           const discVal = "-" + formatCurrency(order.discountAmount);
           const spacesDisc = Math.max(1, 32 - discText.length - discVal.length);
           text += discText + " ".repeat(spacesDisc) + discVal + "\n";
-          if (order.couponApplied) {
-            text += `${removeAccents(order.couponApplied).substring(0, 32)}\n`;
+        }
+        if (order.couponApplied) {
+          wrapLines(order.couponApplied, 32).forEach(l => {
+            text += `${l}\n`;
+          });
+        }
+        if (prizeItems.length > 0) {
+          text += "*** BRINDE DA ROLETA ***\n";
+          prizeItems.forEach((pi: any) => {
+            wrapLines(`${pi.quantity}x ${getCleanItemName(pi.name)}`, 32).forEach(l => {
+              text += `${l}\n`;
+            });
+          });
+          if (!hasRouletteCoupon && !(order.discountAmount && order.discountAmount > 0)) {
+            text += "--------------------------------\n";
           }
         }
         if (order.serviceFee && order.serviceFee > 0) {
@@ -3399,11 +3463,16 @@ export default function POS({ storeId, user, settings, orders, products: propPro
         ${order.deliveryAddress ? `<p style="margin: 2px 0; color: black !important;">Endereço: ${order.deliveryAddress}</p>` : ''}
         ${order.referencePoint ? `<p style="margin: 2px 0; color: black !important;">Ref: ${order.referencePoint}</p>` : ''}
         <div style="border-top: 2px dashed black; margin: 5px 0;"></div>
-        ${order.items.map((item: any) => `
+        ${receiptItems.map((item: any) => {
+          const isPrize = isRoulettePrizeItem(item);
+          const displayName = isPrize ? getCleanItemName(item.name) : item.name;
+          const displayPrice = isPrize && Number(item.price || 0) === 0 ? 'GRÁTIS' : formatCurrency(Number(item.price || 0) * Number(item.quantity || 0));
+          return `
           <div style="display: flex; justify-content: space-between; margin: 1px 0; color: black !important;">
-            <span style="flex: 1;">${item.quantity}x ${item.name}</span>
-            <span style="margin-left: 5px;">${formatCurrency(item.price * item.quantity)}</span>
+            <span style="flex: 1; word-break: break-word;">${item.isByWeight ? `${Number(item.quantity || 0).toFixed(3)}kg` : `${item.quantity}x`} ${displayName}</span>
+            <span style="margin-left: 5px; white-space: nowrap;">${displayPrice}</span>
           </div>
+          ${isPrize ? `<div style="margin: 1px 0 3px 0; padding-left: 8px; font-size: 12px; font-weight: 900; color: black !important;">★ BRINDE DA ROLETA (GRÁTIS)</div>` : ''}
           ${item.complements && item.complements.length > 0 ? item.complements.map((comp: any) => `
             <div style="margin: 0; padding-left: 10px; color: black !important; font-size: 13px;">
               + ${comp.quantity}x ${comp.name}
@@ -3415,21 +3484,31 @@ export default function POS({ storeId, user, settings, orders, products: propPro
               [Combo] ${comp.quantity * item.quantity}x ${comp.name}
             </div>
           `).join('') : ''}
-        `).join('')}
+        `;
+        }).join('')}
         <div style="border-top: 2px dashed black; margin: 5px 0;"></div>
         ${(() => {
-          const htmlItemsSubtotal = (order.items || []).reduce((acc: number, item: any) => acc + (Number(item.price || 0) * Number(item.quantity || 0)), 0);
-          if (!(order.discountAmount && order.discountAmount > 0)) return '';
+          const htmlItemsSubtotal = receiptItems.reduce((acc: number, item: any) => acc + (Number(item.price || 0) * Number(item.quantity || 0)), 0);
+          const hasDiscount = Boolean(order.discountAmount && order.discountAmount > 0);
+          if (!hasDiscount && !order.couponApplied && prizeItems.length === 0) return '';
           return `
+            ${hasDiscount ? `
             <div style="display: flex; justify-content: space-between; color: black !important;">
               <span>Subtotal</span>
               <span>${formatCurrency(htmlItemsSubtotal)}</span>
             </div>
             <div style="display: flex; justify-content: space-between; color: black !important;">
               <span>Desconto</span>
-              <span>-${formatCurrency(order.discountAmount)}</span>
+              <span>-${formatCurrency(order.discountAmount!)}</span>
             </div>
-            ${order.couponApplied ? `<div style="font-size: 11px; color: black !important; margin: 1px 0 3px 0;">${order.couponApplied}</div>` : ''}
+            ` : ''}
+            ${order.couponApplied ? `<div style="font-size: 11px; color: black !important; margin: 1px 0 3px 0; word-break: break-word;">${order.couponApplied}</div>` : ''}
+            ${prizeItems.length > 0 ? `
+            <div style="border: 1px solid black; padding: 3px 4px; margin: 4px 0; font-size: 12px; color: black !important;">
+              <div style="font-weight: 900;">★ BRINDE DA ROLETA:</div>
+              ${prizeItems.map((pi: any) => `<div style="font-size: 11px; word-break: break-word;">${pi.quantity}x ${getCleanItemName(pi.name)} (GRÁTIS)</div>`).join('')}
+            </div>
+            ` : ''}
             <div style="border-top: 1px dashed black; margin: 5px 0;"></div>
           `;
         })()}
@@ -3554,20 +3633,26 @@ export default function POS({ storeId, user, settings, orders, products: propPro
           <th style="padding-bottom: 5px;">Item</th>
           <th style="text-align: right; padding-bottom: 5px;">Total</th>
         </tr>
-        ${cart.map(item => `
+        ${cart.map(item => {
+          const isPrize = isRoulettePrizeItem(item);
+          const displayName = isPrize ? getCleanItemName(item.name) : item.name;
+          const displayPrice = isPrize && Number(item.price || 0) === 0 ? 'GRÁTIS' : formatCurrency(item.price * item.quantity);
+          return `
         <tr>
           <td style="vertical-align: top; color: black !important;">${item.isByWeight ? item.quantity.toFixed(3) + 'kg' : item.quantity}</td>
           <td style="vertical-align: top; color: black !important;">
-            ${item.name}
+            ${displayName}
+            ${isPrize ? `<div style="font-size: 11px; font-weight: 900;">★ BRINDE DA ROLETA</div>` : ''}
             ${item.isCombo && getComboItems(item.comboItems).length > 0 ? getComboItems(item.comboItems).map((comp: any) => `
               <div style="font-size: 11px; padding-left: 10px; font-weight: bold;">
                 • ${comp.quantity * item.quantity}x ${comp.name}
               </div>
             `).join('') : ''}
           </td>
-          <td style="text-align: right; vertical-align: top; color: black !important;">${formatCurrency(item.price * item.quantity)}</td>
+          <td style="text-align: right; vertical-align: top; color: black !important;">${displayPrice}</td>
         </tr>
-        `).join('')}
+        `;
+        }).join('')}
       </table>
       <div style="border-top: 2px dashed black; margin: 5px 0;"></div>
       ${totalDiscountAmount > 0 ? `
@@ -5632,7 +5717,8 @@ export default function POS({ storeId, user, settings, orders, products: propPro
                       const prizeProduct = products.find(p => p.id === selectedPrize.productId);
                       if (prizeProduct) {
                         const prizeItem: OrderItem = {
-                          productId: prizeProduct.id,
+                          productId: `${prizeProduct.id}_roulette_prize`,
+                          originalProductId: prizeProduct.id,
                           name: `${prizeProduct.name} (Prêmio Roleta)`,
                           price: 0,
                           quantity: 1,
@@ -5640,7 +5726,7 @@ export default function POS({ storeId, user, settings, orders, products: propPro
                           originalPrice: prizeProduct.price,
                         };
                         setCart(prev => {
-                          const listWithoutPrize = prev.filter(item => !item.isRoulettePrize);
+                          const listWithoutPrize = prev.filter(item => !isRoulettePrizeItem(item));
                           return [...listWithoutPrize, prizeItem];
                         });
                       }

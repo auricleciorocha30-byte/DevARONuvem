@@ -1406,7 +1406,7 @@ const DigitalMenu: React.FC<Props> = ({ storeId, products, categories: externalC
     setCart(prev => {
       const newCart = [...prev];
       order.items.forEach(item => {
-        const existing = newCart.find(i => i.productId === item.productId);
+        const existing = newCart.find(i => i.productId === item.productId && Boolean(i.isRoulettePrize) === Boolean(item.isRoulettePrize));
         if (existing) {
           existing.quantity += item.quantity;
         } else {
@@ -1491,7 +1491,7 @@ const DigitalMenu: React.FC<Props> = ({ storeId, products, categories: externalC
       const promoPrice = getPromotionalPrice(product, rawPrice);
       let itemPrice = promoPrice !== null ? promoPrice : rawPrice;
 
-      const existing = prev.find(item => item.productId === cartItemId);
+      const existing = prev.find(item => item.productId === cartItemId && !item.isRoulettePrize);
       const currentQty = existing ? existing.quantity : 0;
       
       if (product.stock != null && (currentQty + quantityToAdd) > product.stock) {
@@ -1500,7 +1500,7 @@ const DigitalMenu: React.FC<Props> = ({ storeId, products, categories: externalC
       }
 
       if (existing) {
-        return prev.map(item => item.productId === cartItemId ? { ...item, quantity: item.quantity + quantityToAdd } : item);
+        return prev.map(item => item.productId === cartItemId && !item.isRoulettePrize ? { ...item, quantity: item.quantity + quantityToAdd } : item);
       }
       
       return [...prev, { 
@@ -1530,7 +1530,7 @@ const DigitalMenu: React.FC<Props> = ({ storeId, products, categories: externalC
     const productToAdd = { ...weightProduct };
     
     setCart(prev => {
-      const existingIndex = prev.findIndex(item => item.productId === productToAdd.id);
+      const existingIndex = prev.findIndex(item => item.productId === productToAdd.id && !item.isRoulettePrize);
       const currentQty = existingIndex > -1 ? prev[existingIndex].quantity : 0;
       
       const promoPrice = getPromotionalPrice(productToAdd);
@@ -4483,7 +4483,8 @@ const DigitalMenu: React.FC<Props> = ({ storeId, products, categories: externalC
                       const prizeProduct = products.find(p => p.id === selectedPrize.productId);
                       if (prizeProduct) {
                         const prizeItem: OrderItem = {
-                          productId: prizeProduct.id,
+                          productId: `${prizeProduct.id}_roulette_prize`,
+                          originalProductId: prizeProduct.id,
                           name: `${prizeProduct.name} (Prêmio Roleta)`,
                           price: 0,
                           quantity: 1,
