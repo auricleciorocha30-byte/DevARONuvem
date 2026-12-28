@@ -38,6 +38,143 @@ export default function DeliveryPanel({ storeId, user, settings, orders, storeSl
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const hasAutoSelectedTabRef = useRef(false);
 
+  // Economical GPS Sharing state (persisted per store+driver)
+  const gpsStorageKey = `driver_gps_enabled_${storeId}_${user.id}`;
+  const [isGpsSharing, setIsGpsSharing] = useState<boolean>(() => {
+    try { return localStorage.getItem(gpsStorageKey) === '1'; } catch { return false; }
+  });
+  const [gpsStatus, setGpsStatus] = useState<'idle' | 'active' | 'error'>('idle');
+  const [gpsLastSentAt, setGpsLastSentAt] = useState<number | null>(null);
+  const [gpsErrorMsg, setGpsErrorMsg] = useState<string | null>(null);
+  const lastSavedCoordsRef = useRef<{ lat: number; lng: number; time: number } | null>(null);
+  const isSendingGpsRef = useRef(false);
+
+  const calcDistanceMeters = (lat1: number, lng1: number, lat2: number, lng2: number) => {
+    const R = 6371000;
+    const toRad = (deg: number) => (deg * Math.PI) / 180;
+    const dLat = toRad(lat2 - lat1);
+    const dLng = toRad(lng2 - lng1);
+    const a =
+      Math.sin(dLat / 2) ** 2 +
+      Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+    return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  };
+
+  useEffect(() => {
+    try { localStorage.setItem(gpsStorageKey, isGpsSharing ? '1' : '0'); } catch {}
+  }, [isGpsSharing, gpsStorageKey]);
+
+  useEffect(() => {
+    if (!storeId || !user?.id) return;
+    if (!isGpsSharing) {
+      setGpsStatus('idle');
+      setGpsErrorMsg(null);
+      return;
+    }
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setGpsStatus('error');
+      setGpsErrorMsg('GPS não suportado neste dispositivo.');
+      setIsGpsSharing(false);
+      return;
+    }
+
+    const MIN_WRITE_INTERVAL_MS = 45 * 1000; // max 1 write every 45s
+    const MIN_DISTANCE_METERS = 40; // only write if moved >= 40m
+    const HEARTBEAT_MS = 5 * 60 * 1000; // or 1 heartbeat every 5min if stationary
+
+    const sendCoordsIfNeeded = async (pos: GeolocationPosition) => {
+      if (isSendingGpsRef.current) return;
+      const lat = pos.coords.latitude;
+      const lng = pos.coords.longitude;
+      const now = Date.now();
+      const prev = lastSavedCoordsRef.current;
+
+      if (prev) {
+        const elapsed = now - prev.time;
+        const moved = calcDistanceMeters(prev.lat, prev.lng, lat, lng);
+        const shouldWrite =
+          (elapsed >= MIN_WRITE_INTERVAL_MS && moved >= MIN_DISTANCE_METERS) ||
+          elapsed >= HEARTBEAT_MS;
+        if (!shouldWrite) return;
+      }
+
+      isSendingGpsRef.current = true;
+      try {
+        await (supabase as any).upsertDriverLocation({
+          store_id: storeId,
+          driver_id: String(user.id),
+          driver_name: user.name,
+          latitude: lat,
+          longitude: lng,
+          accuracy: pos.coords.accuracy,
+          speed: pos.coords.speed,
+          heading: pos.coords.heading,
+          is_tracking: true,
+          updated_at: now,
+        });
+        lastSavedCoordsRef.current = { lat, lng, time: now };
+        setGpsLastSentAt(now);
+        setGpsStatus('active');
+        setGpsErrorMsg(null);
+      } catch (err) {
+        console.error('Erro ao enviar localização do entregador:', err);
+        setGpsStatus('error');
+        setGpsErrorMsg('Falha ao enviar GPS.');
+      } finally {
+        isSendingGpsRef.current = false;
+      }
+    };
+
+    setGpsStatus('active');
+    const watchId = navigator.geolocation.watchPosition(
+      sendCoordsIfNeeded,
+      (geoErr) => {
+        console.warn('Geolocation warning:', geoErr);
+        setGpsStatus('error');
+        if (geoErr.code === 1) {
+          setGpsErrorMsg('Permissão de GPS negada.');
+          setIsGpsSharing(false);
+        } else {
+          setGpsErrorMsg('Aguardando sinal de GPS...');
+        }
+      },
+      {
+        enableHighAccuracy: true,
+        maximumAge: 20000,
+        timeout: 20000,
+      }
+    );
+
+    return () => {
+      navigator.geolocation.clearWatch(watchId);
+    };
+  }, [isGpsSharing, storeId, user?.id, user?.name]);
+
+  const handleToggleGpsSharing = async () => {
+    if (isGpsSharing) {
+      setIsGpsSharing(false);
+      // One lightweight write to mark driver offline using last known position
+      const last = lastSavedCoordsRef.current;
+      if (last && storeId && user?.id) {
+        try {
+          await (supabase as any).upsertDriverLocation({
+            store_id: storeId,
+            driver_id: String(user.id),
+            driver_name: user.name,
+            latitude: last.lat,
+            longitude: last.lng,
+            is_tracking: false,
+            updated_at: Date.now(),
+          });
+        } catch {}
+      }
+    } else {
+      lastSavedCoordsRef.current = null;
+      setGpsErrorMsg(null);
+      setIsGpsSharing(true);
+    }
+  };
+
   const fetchActiveDeliveries = async () => {
     if (!storeId) return;
     try {
@@ -373,9 +510,32 @@ export default function DeliveryPanel({ storeId, user, settings, orders, storeSl
             </div>
           </div>
         </div>
-        <div className="max-w-5xl mx-auto mt-2 md:hidden flex justify-between items-center bg-blue-800/50 p-2 rounded-lg">
-            <span className="text-xs text-blue-200 uppercase font-bold tracking-wider">Entregas na Semana</span>
-            <span className="text-lg font-black">{weeklyCount}</span>
+        <div className="max-w-5xl mx-auto mt-2 flex flex-wrap items-center justify-between gap-2 bg-blue-800/50 p-2 rounded-lg">
+            <div className="flex items-center gap-2 md:hidden">
+              <span className="text-xs text-blue-200 uppercase font-bold tracking-wider">Semana:</span>
+              <span className="text-base font-black">{weeklyCount}</span>
+            </div>
+            <button
+              type="button"
+              onClick={handleToggleGpsSharing}
+              className={`ml-auto md:ml-0 flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                isGpsSharing
+                  ? 'bg-emerald-500 hover:bg-emerald-600 text-white shadow-sm'
+                  : 'bg-white/10 hover:bg-white/20 text-blue-100'
+              }`}
+              title="Compartilhar localização econômica (a cada 45s se houver deslocamento de 40m)"
+            >
+              <MapPin size={14} className={isGpsSharing && gpsStatus === 'active' ? 'animate-pulse' : ''} />
+              {isGpsSharing ? 'GPS Ativo' : 'Compartilhar GPS'}
+            </button>
+            {isGpsSharing && gpsLastSentAt && (
+              <span className="text-[10px] text-emerald-200 font-medium">
+                Enviado às {new Date(gpsLastSentAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}
+              </span>
+            )}
+            {gpsErrorMsg && (
+              <span className="text-[10px] text-amber-200 font-bold">{gpsErrorMsg}</span>
+            )}
         </div>
       </header>
 

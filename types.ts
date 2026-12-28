@@ -27,6 +27,20 @@ export interface Waitstaff {
   role: 'GERENTE' | 'ATENDENTE' | 'ENTREGADOR';
 }
 
+export interface DriverLocation {
+  id: string;
+  store_id: string;
+  driver_id: string;
+  driver_name: string;
+  latitude: number;
+  longitude: number;
+  accuracy?: number;
+  speed?: number | null;
+  heading?: number | null;
+  is_tracking: boolean;
+  updated_at: number;
+}
+
 export interface ComplementItem {
   id: string;
   name: string;

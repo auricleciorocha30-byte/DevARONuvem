@@ -258,6 +258,19 @@ const SCHEMA_STATEMENTS = [
     isLoyaltyParticipant INTEGER DEFAULT 1,
     createdAt INTEGER
   )`,
+  `CREATE TABLE IF NOT EXISTS driver_locations (
+    id TEXT PRIMARY KEY,
+    store_id TEXT,
+    driver_id TEXT,
+    driver_name TEXT,
+    latitude REAL,
+    longitude REAL,
+    accuracy REAL,
+    speed REAL,
+    heading REAL,
+    is_tracking INTEGER DEFAULT 1,
+    updated_at INTEGER
+  )`,
 ];
 
 const INDEX_STATEMENTS = [
@@ -278,7 +291,8 @@ const INDEX_STATEMENTS = [
   `CREATE INDEX IF NOT EXISTS idx_cash_movements_store_id ON cash_movements(store_id)`,
   `CREATE INDEX IF NOT EXISTS idx_cash_movements_store_created ON cash_movements(store_id, createdAt)`,
   `CREATE INDEX IF NOT EXISTS idx_register_sessions_store_opened ON register_sessions(store_id, opened_at)`,
-  `CREATE INDEX IF NOT EXISTS idx_register_sessions_store_status ON register_sessions(store_id, status)`
+  `CREATE INDEX IF NOT EXISTS idx_register_sessions_store_status ON register_sessions(store_id, status)`,
+  `CREATE INDEX IF NOT EXISTS idx_driver_locations_store_driver ON driver_locations(store_id, driver_id)`
 ];
 
 
@@ -320,6 +334,9 @@ const TABLE_COLUMNS: { [key: string]: string[] } = {
   customers: [
     'id', 'store_id', 'name', 'phone', 'cpf', 'address', 'referencePoint', 'birth_date', 'last_order_at',
     'points', 'isLoyaltyParticipant', 'createdAt'
+  ],
+  driver_locations: [
+    'id', 'store_id', 'driver_id', 'driver_name', 'latitude', 'longitude', 'accuracy', 'speed', 'heading', 'is_tracking', 'updated_at'
   ]
 };
 
@@ -1471,6 +1488,122 @@ class TursoBridge {
     }
 
     return resultMap;
+  }
+
+  private static driverTableReadyKeys = new Set<string>();
+
+  async ensureDriverLocationsTable(): Promise<void> {
+    const useStoreDb = TursoBridge.storeDbUrl && TursoBridge.storeDbToken;
+    const targetUrl = useStoreDb ? TursoBridge.storeDbUrl! : getTursoUrl();
+    const targetToken = useStoreDb ? TursoBridge.storeDbToken! : getTursoAuthToken();
+    const cacheKey = `driver_loc_tbl_v1_${targetUrl}`;
+
+    if (TursoBridge.driverTableReadyKeys.has(cacheKey)) return;
+    if (typeof localStorage !== 'undefined' && localStorage.getItem(cacheKey) === '1') {
+      TursoBridge.driverTableReadyKeys.add(cacheKey);
+      return;
+    }
+
+    await executeRawBatch(targetUrl, targetToken, [
+      {
+        q: `CREATE TABLE IF NOT EXISTS driver_locations (
+          id TEXT PRIMARY KEY,
+          store_id TEXT,
+          driver_id TEXT,
+          driver_name TEXT,
+          latitude REAL,
+          longitude REAL,
+          accuracy REAL,
+          speed REAL,
+          heading REAL,
+          is_tracking INTEGER DEFAULT 1,
+          updated_at INTEGER
+        )`,
+      },
+      {
+        q: `CREATE INDEX IF NOT EXISTS idx_driver_locations_store_driver ON driver_locations(store_id, driver_id)`,
+      },
+    ]);
+
+    TursoBridge.driverTableReadyKeys.add(cacheKey);
+    if (typeof localStorage !== 'undefined') {
+      try { localStorage.setItem(cacheKey, '1'); } catch {}
+    }
+  }
+
+  /**
+   * Single atomic write (0 prior reads) using SQLite UPSERT.
+   * Keeps exactly 1 row per driver in driver_locations.
+   */
+  async upsertDriverLocation(loc: {
+    store_id: string;
+    driver_id: string;
+    driver_name: string;
+    latitude: number;
+    longitude: number;
+    accuracy?: number;
+    speed?: number | null;
+    heading?: number | null;
+    is_tracking: boolean;
+    updated_at?: number;
+  }): Promise<void> {
+    await this.ensureDriverLocationsTable();
+    const bridge = new TursoBridge();
+    bridge.tableName = 'driver_locations';
+    const rowId = `${loc.store_id}_${loc.driver_id}`;
+    const updatedAt = loc.updated_at || Date.now();
+
+    await bridge.executeQuery(
+      `INSERT INTO driver_locations (id, store_id, driver_id, driver_name, latitude, longitude, accuracy, speed, heading, is_tracking, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         driver_name = excluded.driver_name,
+         latitude = excluded.latitude,
+         longitude = excluded.longitude,
+         accuracy = excluded.accuracy,
+         speed = excluded.speed,
+         heading = excluded.heading,
+         is_tracking = excluded.is_tracking,
+         updated_at = excluded.updated_at`,
+      [
+        rowId,
+        loc.store_id,
+        loc.driver_id,
+        loc.driver_name,
+        loc.latitude,
+        loc.longitude,
+        loc.accuracy ?? null,
+        loc.speed ?? null,
+        loc.heading ?? null,
+        loc.is_tracking ? 1 : 0,
+        updatedAt,
+      ]
+    );
+  }
+
+  /**
+   * Single lightweight read for driver locations (optionally filtered by one driver).
+   */
+  async getDriverLocations(storeId: string, driverId?: string): Promise<any[]> {
+    await this.ensureDriverLocationsTable();
+    let query = this.from('driver_locations')
+      .select('id, store_id, driver_id, driver_name, latitude, longitude, accuracy, speed, heading, is_tracking, updated_at')
+      .eq('store_id', storeId);
+    if (driverId) {
+      query = query.eq('driver_id', driverId);
+    }
+    const { data, error } = await query;
+    if (error) throw error;
+    return (Array.isArray(data) ? data : []).map((row: any) => ({
+      ...row,
+      latitude: Number(row.latitude),
+      longitude: Number(row.longitude),
+      accuracy: row.accuracy != null ? Number(row.accuracy) : undefined,
+      speed: row.speed != null ? Number(row.speed) : null,
+      heading: row.heading != null ? Number(row.heading) : null,
+      is_tracking: Boolean(row.is_tracking),
+      updated_at: Number(row.updated_at || 0),
+    }));
   }
 }
 

@@ -54,6 +54,7 @@ import ManagerPasswordModal from '../components/ManagerPasswordModal';
 
 import InstallPrompt from '../components/InstallPrompt';
 import { RouletteWheel } from '../components/RouletteWheel';
+import DriverLocationMapModal from '../components/DriverLocationMapModal';
 
 interface POSProps {
   storeId: string;
@@ -118,6 +119,7 @@ export default function POS({ storeId, user, settings, orders, products: propPro
   const [search, setSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('Todos');
   const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
+  const [showDriverMapModal, setShowDriverMapModal] = useState(false);
   
   // Session State
   const [currentSession, setCurrentSession] = useState<any | null>(null);
@@ -3916,6 +3918,16 @@ export default function POS({ storeId, user, settings, orders, products: propPro
                   <RotateCcw size={18} />
                   <span className="text-xs font-bold">Devolução</span>
                </button>
+               <button onClick={() => setShowDriverMapModal(true)} className="p-2 text-blue-600 hover:bg-blue-50 rounded-xl flex items-center gap-2 px-3 md:px-4 border border-blue-100 shrink-0" 
+                  style={{ 
+                      color: settings.primaryColor ? '#ffffff' : undefined,
+                      borderColor: settings.primaryColor ? 'rgba(255,255,255,0.2)' : undefined,
+                      backgroundColor: settings.primaryColor ? 'rgba(255,255,255,0.1)' : undefined
+                  }}
+                  title="Mapa de Entregadores (Localização)">
+                  <MapPin size={18} />
+                  <span className="text-xs font-bold">Entregadores</span>
+               </button>
                <button onClick={handleCloseRegister} className="p-2 text-green-600 hover:bg-green-50 rounded-xl flex items-center gap-2 px-3 md:px-4 border border-green-100 shrink-0" 
                   style={{ 
                       color: settings.primaryColor ? '#ffffff' : undefined,
@@ -6529,6 +6541,17 @@ export default function POS({ storeId, user, settings, orders, products: propPro
         actionDescription={managerModal.actionDescription}
         onSuccess={managerModal.onSuccess}
       />
+
+      {showDriverMapModal && (
+        <DriverLocationMapModal
+          isOpen={showDriverMapModal}
+          onClose={() => setShowDriverMapModal(false)}
+          storeId={storeId}
+          settings={settings}
+          couriers={couriers}
+          orders={orders}
+        />
+      )}
     </div>
   );
 }
