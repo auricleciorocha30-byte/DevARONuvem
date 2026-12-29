@@ -38,16 +38,18 @@ export default function DeliveryPanel({ storeId, user, settings, orders, storeSl
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const hasAutoSelectedTabRef = useRef(false);
 
-  // Economical GPS Sharing state (persisted per store+driver)
-  const gpsStorageKey = `driver_gps_enabled_${storeId}_${user.id}`;
-  const [isGpsSharing, setIsGpsSharing] = useState<boolean>(() => {
-    try { return localStorage.getItem(gpsStorageKey) === '1'; } catch { return false; }
-  });
-  const [gpsStatus, setGpsStatus] = useState<'idle' | 'active' | 'error'>('idle');
+  // Mandatory economical GPS tracking for delivery drivers (managers stay unblocked on desktop)
+  const isGpsMandatory = user.role === 'ENTREGADOR';
+  const [gpsGateState, setGpsGateState] = useState<'idle' | 'requesting' | 'active' | 'denied' | 'unsupported' | 'unavailable'>(
+    isGpsMandatory ? 'requesting' : 'idle'
+  );
   const [gpsLastSentAt, setGpsLastSentAt] = useState<number | null>(null);
   const [gpsErrorMsg, setGpsErrorMsg] = useState<string | null>(null);
+  const [gpsRetryCount, setGpsRetryCount] = useState(0);
   const lastSavedCoordsRef = useRef<{ lat: number; lng: number; time: number } | null>(null);
+  const hasGpsFixRef = useRef(false);
   const isSendingGpsRef = useRef(false);
+  const isLoggingOutRef = useRef(false);
 
   const calcDistanceMeters = (lat1: number, lng1: number, lat2: number, lng2: number) => {
     const R = 6371000;
@@ -61,28 +63,35 @@ export default function DeliveryPanel({ storeId, user, settings, orders, storeSl
   };
 
   useEffect(() => {
-    try { localStorage.setItem(gpsStorageKey, isGpsSharing ? '1' : '0'); } catch {}
-  }, [isGpsSharing, gpsStorageKey]);
-
-  useEffect(() => {
-    if (!storeId || !user?.id) return;
-    if (!isGpsSharing) {
-      setGpsStatus('idle');
+    if (!storeId || !user?.id || !isGpsMandatory) {
+      setGpsGateState('idle');
       setGpsErrorMsg(null);
       return;
     }
+
     if (typeof navigator === 'undefined' || !navigator.geolocation) {
-      setGpsStatus('error');
-      setGpsErrorMsg('GPS não suportado neste dispositivo.');
-      setIsGpsSharing(false);
+      setGpsGateState('unsupported');
+      setGpsErrorMsg('GPS não suportado neste dispositivo ou navegador.');
       return;
     }
 
+    let cancelled = false;
+    let permStatus: PermissionStatus | null = null;
     const MIN_WRITE_INTERVAL_MS = 45 * 1000; // max 1 write every 45s
     const MIN_DISTANCE_METERS = 40; // only write if moved >= 40m
     const HEARTBEAT_MS = 5 * 60 * 1000; // or 1 heartbeat every 5min if stationary
 
+    setGpsErrorMsg(null);
+    if (!hasGpsFixRef.current) {
+      setGpsGateState('requesting');
+    }
+
     const sendCoordsIfNeeded = async (pos: GeolocationPosition) => {
+      if (cancelled) return;
+      hasGpsFixRef.current = true;
+      setGpsGateState('active');
+      setGpsErrorMsg(null);
+
       if (isSendingGpsRef.current) return;
       const lat = pos.coords.latitude;
       const lng = pos.coords.longitude;
@@ -112,67 +121,110 @@ export default function DeliveryPanel({ storeId, user, settings, orders, storeSl
           is_tracking: true,
           updated_at: now,
         });
-        lastSavedCoordsRef.current = { lat, lng, time: now };
-        setGpsLastSentAt(now);
-        setGpsStatus('active');
-        setGpsErrorMsg(null);
+        if (!cancelled) {
+          lastSavedCoordsRef.current = { lat, lng, time: now };
+          setGpsLastSentAt(now);
+          setGpsErrorMsg(null);
+        }
       } catch (err) {
         console.error('Erro ao enviar localização do entregador:', err);
-        setGpsStatus('error');
-        setGpsErrorMsg('Falha ao enviar GPS.');
+        if (!cancelled) {
+          setGpsErrorMsg('Falha temporária ao enviar GPS.');
+        }
       } finally {
         isSendingGpsRef.current = false;
       }
     };
 
-    setGpsStatus('active');
-    const watchId = navigator.geolocation.watchPosition(
-      sendCoordsIfNeeded,
-      (geoErr) => {
-        console.warn('Geolocation warning:', geoErr);
-        setGpsStatus('error');
-        if (geoErr.code === 1) {
-          setGpsErrorMsg('Permissão de GPS negada.');
-          setIsGpsSharing(false);
+    const handleGeoError = (geoErr: GeolocationPositionError) => {
+      if (cancelled) return;
+      console.warn('Geolocation warning:', geoErr);
+      if (geoErr.code === 1) {
+        hasGpsFixRef.current = false;
+        setGpsGateState('denied');
+        setGpsErrorMsg('Permissão de GPS negada. Libere a localização para continuar.');
+      } else if (geoErr.code === 2) {
+        if (!hasGpsFixRef.current) {
+          setGpsGateState('unavailable');
+          setGpsErrorMsg('Sinal de GPS indisponível. Verifique se a localização do aparelho está ativada.');
         } else {
-          setGpsErrorMsg('Aguardando sinal de GPS...');
+          setGpsErrorMsg('Sinal de GPS temporariamente indisponível...');
         }
-      },
-      {
-        enableHighAccuracy: true,
-        maximumAge: 20000,
-        timeout: 20000,
+      } else {
+        if (!hasGpsFixRef.current) {
+          setGpsGateState('unavailable');
+          setGpsErrorMsg('Tempo esgotado ao buscar localização. Ative o GPS e tente novamente.');
+        } else {
+          setGpsErrorMsg('Reestabelecendo sinal de GPS...');
+        }
       }
-    );
+    };
+
+    if (navigator.permissions && navigator.permissions.query) {
+      navigator.permissions
+        .query({ name: 'geolocation' as PermissionName })
+        .then((status) => {
+          if (cancelled) return;
+          permStatus = status;
+          if (status.state === 'denied') {
+            hasGpsFixRef.current = false;
+            setGpsGateState('denied');
+            setGpsErrorMsg('Permissão de GPS bloqueada no navegador.');
+          }
+          status.onchange = () => {
+            if (cancelled) return;
+            if (status.state === 'denied') {
+              hasGpsFixRef.current = false;
+              setGpsGateState('denied');
+              setGpsErrorMsg('Permissão de GPS negada. Libere a localização para continuar.');
+            } else if (status.state === 'granted' && !hasGpsFixRef.current) {
+              setGpsRetryCount((c) => c + 1);
+            }
+          };
+        })
+        .catch(() => {});
+    }
+
+    const watchId = navigator.geolocation.watchPosition(sendCoordsIfNeeded, handleGeoError, {
+      enableHighAccuracy: true,
+      maximumAge: 20000,
+      timeout: 20000,
+    });
 
     return () => {
+      cancelled = true;
       navigator.geolocation.clearWatch(watchId);
-    };
-  }, [isGpsSharing, storeId, user?.id, user?.name]);
-
-  const handleToggleGpsSharing = async () => {
-    if (isGpsSharing) {
-      setIsGpsSharing(false);
-      // One lightweight write to mark driver offline using last known position
-      const last = lastSavedCoordsRef.current;
-      if (last && storeId && user?.id) {
-        try {
-          await (supabase as any).upsertDriverLocation({
-            store_id: storeId,
-            driver_id: String(user.id),
-            driver_name: user.name,
-            latitude: last.lat,
-            longitude: last.lng,
-            is_tracking: false,
-            updated_at: Date.now(),
-          });
-        } catch {}
+      if (permStatus) {
+        permStatus.onchange = null;
       }
-    } else {
-      lastSavedCoordsRef.current = null;
-      setGpsErrorMsg(null);
-      setIsGpsSharing(true);
+    };
+  }, [isGpsMandatory, gpsRetryCount, storeId, user?.id, user?.name]);
+
+  const handleRetryGps = () => {
+    hasGpsFixRef.current = false;
+    setGpsErrorMsg(null);
+    setGpsGateState('requesting');
+    setGpsRetryCount((c) => c + 1);
+  };
+
+  const handleLogoutWithGps = async () => {
+    if (isLoggingOutRef.current) return;
+    isLoggingOutRef.current = true;
+    const last = lastSavedCoordsRef.current;
+    if (last && storeId && user?.id) {
+      try {
+        await (supabase as any).upsertDriverLocation({
+          store_id: storeId,
+          driver_id: String(user.id),
+          driver_name: user.name,
+          latitude: last.lat,
+          longitude: last.lng,
+          is_tracking: false,
+          updated_at: Date.now(),
+        });
+      } catch {}
     }
+    onLogout();
   };
 
   const fetchActiveDeliveries = async () => {
@@ -504,7 +556,7 @@ export default function DeliveryPanel({ storeId, user, settings, orders, storeSl
               <button onClick={() => { setLoading(true); fetchActiveDeliveries(); fetchWeeklyCount(); }} className="p-2 hover:bg-white/10 rounded-full transition-colors">
                 <RefreshCw size={20} />
               </button>
-              <button onClick={onLogout} className="p-2 hover:bg-red-500/20 rounded-full transition-colors text-red-200 hover:text-red-100">
+              <button onClick={handleLogoutWithGps} className="p-2 hover:bg-red-500/20 rounded-full transition-colors text-red-200 hover:text-red-100" title="Sair">
                 <LogOut size={20} />
               </button>
             </div>
@@ -515,26 +567,38 @@ export default function DeliveryPanel({ storeId, user, settings, orders, storeSl
               <span className="text-xs text-blue-200 uppercase font-bold tracking-wider">Semana:</span>
               <span className="text-base font-black">{weeklyCount}</span>
             </div>
-            <button
-              type="button"
-              onClick={handleToggleGpsSharing}
-              className={`ml-auto md:ml-0 flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
-                isGpsSharing
-                  ? 'bg-emerald-500 hover:bg-emerald-600 text-white shadow-sm'
-                  : 'bg-white/10 hover:bg-white/20 text-blue-100'
-              }`}
-              title="Compartilhar localização econômica (a cada 45s se houver deslocamento de 40m)"
-            >
-              <MapPin size={14} className={isGpsSharing && gpsStatus === 'active' ? 'animate-pulse' : ''} />
-              {isGpsSharing ? 'GPS Ativo' : 'Compartilhar GPS'}
-            </button>
-            {isGpsSharing && gpsLastSentAt && (
-              <span className="text-[10px] text-emerald-200 font-medium">
-                Enviado às {new Date(gpsLastSentAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}
+            {isGpsMandatory ? (
+              <div className="ml-auto md:ml-0 flex flex-wrap items-center gap-2">
+                <div
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold ${
+                    gpsGateState === 'active'
+                      ? 'bg-emerald-500 text-white shadow-sm'
+                      : gpsGateState === 'requesting'
+                        ? 'bg-amber-500/90 text-white'
+                        : 'bg-red-500 text-white'
+                  }`}
+                  title="O compartilhamento de GPS é obrigatório para entregadores (envio econômico a cada 45s se houver deslocamento de 40m)"
+                >
+                  <MapPin size={14} className={gpsGateState === 'active' || gpsGateState === 'requesting' ? 'animate-pulse' : ''} />
+                  {gpsGateState === 'active'
+                    ? 'GPS Obrigatório Ativo'
+                    : gpsGateState === 'requesting'
+                      ? 'Ativando GPS...'
+                      : 'GPS Obrigatório'}
+                </div>
+                {gpsGateState === 'active' && gpsLastSentAt && (
+                  <span className="text-[10px] text-emerald-200 font-medium">
+                    Enviado às {new Date(gpsLastSentAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}
+                  </span>
+                )}
+                {gpsErrorMsg && (
+                  <span className="text-[10px] text-amber-200 font-bold">{gpsErrorMsg}</span>
+                )}
+              </div>
+            ) : (
+              <span className="ml-auto md:ml-0 text-[10px] text-blue-200 font-bold uppercase tracking-wider">
+                Visão de Gerência
               </span>
-            )}
-            {gpsErrorMsg && (
-              <span className="text-[10px] text-amber-200 font-bold">{gpsErrorMsg}</span>
             )}
         </div>
       </header>
@@ -954,6 +1018,72 @@ export default function DeliveryPanel({ storeId, user, settings, orders, storeSl
                     </button>
                 </div>
             </div>
+        </div>
+      )}
+
+      {isGpsMandatory && gpsGateState !== 'active' && (
+        <div className="fixed inset-0 z-[600] bg-blue-950/95 backdrop-blur-md flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl p-7 w-full max-w-md shadow-2xl text-center space-y-5 border border-blue-100">
+            <div
+              className={`mx-auto w-20 h-20 rounded-3xl flex items-center justify-center ${
+                gpsGateState === 'requesting'
+                  ? 'bg-blue-100 text-blue-600'
+                  : 'bg-red-100 text-red-600'
+              }`}
+            >
+              {gpsGateState === 'requesting' ? (
+                <MapPin size={40} className="animate-bounce" />
+              ) : (
+                <AlertCircle size={40} />
+              )}
+            </div>
+
+            <div className="space-y-2">
+              <h2 className="text-2xl font-black text-gray-900 leading-tight">
+                {gpsGateState === 'requesting'
+                  ? 'Ative o GPS para acessar'
+                  : gpsGateState === 'denied'
+                    ? 'Permissão de GPS obrigatória'
+                    : gpsGateState === 'unsupported'
+                      ? 'GPS não suportado'
+                      : 'Sinal de GPS indisponível'}
+              </h2>
+              <p className="text-sm text-gray-600 font-medium leading-relaxed">
+                {gpsGateState === 'requesting'
+                  ? 'O compartilhamento de localização em tempo real é obrigatório no portal do entregador. Aceite a solicitação do navegador para continuar.'
+                  : gpsGateState === 'denied'
+                    ? 'Você bloqueou o acesso à localização. Para usar o portal de entregas, abra as permissões do navegador (ícone de cadeado ao lado do endereço), permita a Localização e toque em Tentar Novamente.'
+                    : gpsGateState === 'unsupported'
+                      ? 'Este dispositivo ou navegador não oferece suporte à geolocalização. Acesse o portal por um celular ou navegador compatível.'
+                      : (gpsErrorMsg || 'Não foi possível obter sua localização agora. Certifique-se de que o GPS do aparelho está ligado e tente novamente.')}
+              </p>
+            </div>
+
+            <div className="bg-blue-50 border border-blue-100 rounded-2xl p-3 text-xs text-blue-900 font-semibold">
+              Sua posição é atualizada de forma econômica apenas para acompanhamento das entregas pela loja.
+            </div>
+
+            <div className="space-y-2.5 pt-1">
+              {gpsGateState !== 'unsupported' && (
+                <button
+                  type="button"
+                  onClick={handleRetryGps}
+                  className="w-full py-4 bg-blue-600 hover:bg-blue-700 text-white rounded-2xl font-black text-sm uppercase tracking-wider shadow-lg active:scale-95 transition-all flex items-center justify-center gap-2"
+                >
+                  <RefreshCw size={18} className={gpsGateState === 'requesting' ? 'animate-spin' : ''} />
+                  {gpsGateState === 'requesting' ? 'Verificar GPS novamente' : 'Tentar Novamente'}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleLogoutWithGps}
+                className="w-full py-3.5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-2xl font-bold text-sm transition-all flex items-center justify-center gap-2"
+              >
+                <LogOut size={18} />
+                Sair do Portal
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
