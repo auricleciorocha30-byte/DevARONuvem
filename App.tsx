@@ -27,7 +27,10 @@ import {
   Tag,
   Clock,
   CreditCard,
-  X
+  X,
+  Menu,
+  Store,
+  ChevronRight
 } from 'lucide-react';
 import { supabase } from './lib/supabase.ts';
 import { getComboItems } from './lib/formatters.ts';
@@ -1439,7 +1442,7 @@ function StoreContext() {
     return null;
   }, [searchParams]);
 
-  if (loadingStore) return <div className="min-h-screen bg-slate-900 flex items-center justify-center"><Loader2 className="animate-spin text-secondary" size={48} /></div>;
+  if (loadingStore) return <div className="min-h-screen bg-slate-50 flex items-center justify-center"><Loader2 className="animate-spin text-slate-600" size={32} /></div>;
 
   const isMasterOrPaymentRoute = location.pathname.startsWith('/master') || location.pathname.startsWith('/pagamento-ok') || !storeSlug;
   const isMenuRoute = location.pathname.startsWith('/cardapio') || (location.pathname === '/' && pwaTargetRoute === '/cardapio');
@@ -1450,13 +1453,13 @@ function StoreContext() {
   if (!isMasterOrPaymentRoute && billingStatus?.isBlockedByBilling && currentStore) {
     if (isMenuRoute || !isBillingManagementRoute) {
       return (
-        <div className="min-h-screen bg-slate-900 flex items-center justify-center p-6 text-center">
-          <div className="bg-white p-10 rounded-[3rem] shadow-2xl max-w-sm space-y-5">
-            <div className="w-20 h-20 bg-amber-50 rounded-full flex items-center justify-center mx-auto">
-              <AlertTriangle size={44} className="text-amber-500" />
+        <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4 text-center">
+          <div className="bg-white p-8 rounded-2xl border border-slate-200 shadow-sm max-w-sm w-full space-y-4">
+            <div className="w-12 h-12 bg-amber-50 border border-amber-200 rounded-xl flex items-center justify-center mx-auto">
+              <AlertTriangle size={24} className="text-amber-600" />
             </div>
-            <h1 className="text-2xl font-brand font-bold text-slate-800">Unidade Indisponível</h1>
-            <p className="text-slate-500 text-sm font-medium leading-relaxed">
+            <h1 className="text-xl font-bold text-slate-900">Unidade indisponível</h1>
+            <p className="text-slate-600 text-sm leading-relaxed">
               {isMenuRoute
                 ? 'Esta unidade está temporariamente indisponível para pedidos no momento.'
                 : 'Unidade temporariamente indisponível no momento. Consulte o responsável no Painel Administrativo ou PDV.'}
@@ -1480,31 +1483,33 @@ function StoreContext() {
 
   if (storeError) {
     return (
-      <div className="min-h-screen bg-slate-900 flex items-center justify-center p-6 text-center">
-        <div className="bg-white p-10 rounded-[3rem] shadow-2xl max-w-sm space-y-6">
-           <div className="w-20 h-20 bg-red-50 rounded-full flex items-center justify-center mx-auto">
-             {storeError.isSuspended ? <AlertTriangle size={48} className="text-red-500" /> : <ShieldAlert size={48} className="text-red-500" />}
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4 text-center">
+        <div className="bg-white p-8 rounded-2xl border border-slate-200 shadow-sm max-w-sm w-full space-y-5">
+           <div className="w-12 h-12 bg-red-50 border border-red-200 rounded-xl flex items-center justify-center mx-auto">
+             {storeError.isSuspended ? <AlertTriangle size={24} className="text-red-600" /> : <ShieldAlert size={24} className="text-red-600" />}
            </div>
-           <h1 className="text-2xl font-brand font-bold text-slate-800">
-             {storeError.isSuspended ? 'Conta Suspensa' : 'Acesso Restrito'}
-           </h1>
-           <p className="text-slate-400 font-medium leading-relaxed">{storeError.message}</p>
+           <div className="space-y-2">
+             <h1 className="text-xl font-bold text-slate-900">
+               {storeError.isSuspended ? 'Conta suspensa' : 'Acesso restrito'}
+             </h1>
+             <p className="text-slate-600 text-sm leading-relaxed">{storeError.message}</p>
+           </div>
            
            {storeError.isSuspended ? (
              <a 
               href="https://wa.me/5585987582159" 
               target="_blank" 
               rel="noopener noreferrer" 
-              className="w-full py-4 bg-green-500 text-white rounded-2xl font-bold flex items-center justify-center gap-2 hover:bg-green-600 transition-colors"
+              className="w-full min-h-[44px] py-2.5 px-4 bg-emerald-600 text-white rounded-xl font-semibold text-sm flex items-center justify-center gap-2 hover:bg-emerald-700 transition-colors"
              >
-               <MessageCircle size={20} /> Falar com o Suporte
+               <MessageCircle size={18} /> Falar com o suporte
              </a>
            ) : (
              <button 
                onClick={() => window.location.href = window.location.origin} 
-               className="w-full py-4 bg-primary text-white rounded-2xl font-bold hover:bg-black transition-colors"
+               className="w-full min-h-[44px] py-2.5 px-4 bg-slate-900 text-white rounded-xl font-semibold text-sm hover:bg-slate-800 transition-colors"
              >
-               Voltar ao Início
+               Voltar ao início
              </button>
            )}
         </div>
@@ -1718,6 +1723,7 @@ function AdminLayout({
 }) {
   const location = useLocation();
   const [searchParams] = useSearchParams();
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const storeSlug = useMemo(() => searchParams.get('loja'), [searchParams]);
   const lojaParam = storeSlug ? `?loja=${storeSlug}` : '';
   const getModuleUrl = (type: string, route: string) => {
@@ -1725,107 +1731,319 @@ function AdminLayout({
     return `/${query}#${route}${lojaParam}`;
   };
 
-  const menuItems = [
-    { to: `/${lojaParam}`, label: 'Início', icon: <LayoutDashboard size={20} /> },
-    { to: `/pedidos${lojaParam}`, label: 'Pedidos', icon: <ShoppingCart size={20} /> },
-    { to: `/cardapio-admin${lojaParam}`, label: 'Menu', icon: <PlusCircle size={20} /> },
-    { to: `/equipe${lojaParam}`, label: 'Time', icon: <Users size={20} /> },
-    { to: `/clientes${lojaParam}`, label: 'Clientes', icon: <UserRound size={20} /> },
-    { to: `/etiquetas${lojaParam}`, label: 'Etiquetas', icon: <Tag size={20} /> },
-    { to: `/integracoes${lojaParam}`, label: 'Integrações', icon: <Zap size={20} /> },
-    { to: `/configuracoes${lojaParam}`, label: 'Ajustes', icon: <Settings size={20} /> },
+  const isRouteActive = (targetPath: string) => {
+    const currentPath = location.pathname;
+    if (targetPath === '/') return currentPath === '/';
+    return currentPath === targetPath || currentPath.startsWith(`${targetPath}/`);
+  };
+
+  const primaryMenuItems = [
+    { path: '/', to: `/${lojaParam}`, label: 'Início', icon: LayoutDashboard },
+    { path: '/pedidos', to: `/pedidos${lojaParam}`, label: 'Pedidos', icon: ShoppingCart },
+    { path: '/cardapio-admin', to: `/cardapio-admin${lojaParam}`, label: 'Cardápio', icon: PlusCircle },
+    { path: '/clientes', to: `/clientes${lojaParam}`, label: 'Clientes', icon: UserRound },
   ];
 
+  const secondaryMenuItems = [
+    { path: '/equipe', to: `/equipe${lojaParam}`, label: 'Equipe', icon: Users },
+    { path: '/etiquetas', to: `/etiquetas${lojaParam}`, label: 'Etiquetas', icon: Tag },
+    { path: '/integracoes', to: `/integracoes${lojaParam}`, label: 'Integrações', icon: Zap },
+    { path: '/configuracoes', to: `/configuracoes${lojaParam}`, label: 'Ajustes', icon: Settings },
+  ];
+
+  const allMenuItems = [...primaryMenuItems, ...secondaryMenuItems];
+
+  const externalModules = [
+    { type: 'pdv', route: '/pdv', label: 'PDV / Caixa', icon: ShoppingCart },
+    { type: 'entregador', route: '/entregas', label: 'Entregas', icon: Truck },
+    { type: 'atendente', route: '/atendimento', label: 'Atendimento', icon: UserRound },
+    { type: 'cardapio', route: '/cardapio', label: 'Cardápio digital', icon: Utensils },
+    { type: 'cozinha', route: '/cozinha', label: 'Produção', icon: ChefHat },
+    { type: 'tv', route: '/tv', label: 'Painel TV', icon: Tv },
+  ];
+
+  const isSecondaryRouteActive = secondaryMenuItems.some((item) => isRouteActive(item.path));
+
   return (
-    <div className="flex flex-col md:flex-row h-screen overflow-hidden bg-gray-50 text-zinc-900 pb-20 md:pb-0">
-      {/* Mobile Header */}
-      <header className="md:hidden bg-primary text-white p-4 flex items-center justify-between sticky top-0 z-50 shadow-md no-print">
-        <div className="flex items-center gap-3">
-          <img src={settings.logoUrl || undefined} className="w-8 h-8 rounded-full border border-secondary object-cover" alt="Logo" />
-          <span className="font-brand font-bold truncate max-w-[150px]">{settings.storeName}</span>
+    <div className="flex flex-col md:flex-row h-screen overflow-hidden bg-slate-50 text-slate-900">
+      {/* Compact Mobile Header (56px) */}
+      <header className="md:hidden h-14 bg-primary text-white px-4 flex items-center justify-between gap-3 shrink-0 z-30 border-b border-white/10 no-print">
+        <div className="flex items-center gap-2.5 min-w-0">
+          {settings.logoUrl ? (
+            <img
+              src={settings.logoUrl}
+              className="w-8 h-8 rounded-lg object-cover border border-white/20 shrink-0"
+              alt={settings.storeName}
+            />
+          ) : (
+            <div className="w-8 h-8 rounded-lg bg-white/15 flex items-center justify-center shrink-0">
+              <Store size={16} />
+            </div>
+          )}
+          <span className="font-semibold text-sm truncate tracking-tight">
+            {settings.storeName}
+          </span>
         </div>
-        <button onClick={onLogout} className="p-2 bg-white/10 rounded-xl text-red-400 hover:bg-white/20 transition-all">
-          <LogOut size={20} />
+        <button
+          type="button"
+          onClick={() => setMobileMenuOpen(true)}
+          aria-label="Abrir menu"
+          className="min-h-[40px] min-w-[40px] -mr-1 flex items-center justify-center rounded-lg text-white/90 hover:bg-white/10 transition-colors shrink-0"
+        >
+          <Menu size={20} />
         </button>
       </header>
 
-      <aside className="w-64 bg-primary text-white hidden md:flex flex-col border-r border-black/10 no-print">
-        <div className="p-6 flex items-center gap-3 border-b border-white/10">
-          <img src={settings.logoUrl || undefined} className="w-10 h-10 rounded-full border-2 border-secondary object-cover" alt="Logo" />
-          <span className="font-brand text-lg font-bold truncate">{settings.storeName}</span>
-        </div>
-        <nav className="flex-1 p-4 space-y-1 overflow-y-auto custom-scrollbar">
-          {menuItems.map(item => (
-            <Link key={item.to} to={item.to} className={`flex items-center gap-3 p-3 rounded-xl transition-all ${location.pathname + location.search === item.to ? 'bg-secondary' : 'hover:bg-white/5'}`}>
-              {item.icon} {item.label}
-            </Link>
-          ))}
-          <div className="pt-6 pb-2 px-3 text-[10px] text-white/40 font-bold uppercase tracking-widest">Atalhos Externos</div>
-          <a href={getModuleUrl('pdv', '/pdv')} target="_blank" rel="noreferrer" className="flex items-center gap-3 p-3 rounded-xl hover:bg-white/5 text-green-400 font-bold"><ShoppingCart size={20} /> PDV / Caixa</a>
-          <a href={getModuleUrl('entregador', '/entregas')} target="_blank" rel="noreferrer" className="flex items-center gap-3 p-3 rounded-xl hover:bg-white/5 text-blue-400 font-bold"><Truck size={20} /> Entregas</a>
-          <a href={getModuleUrl('atendente', '/atendimento')} target="_blank" rel="noreferrer" className="flex items-center gap-3 p-3 rounded-xl hover:bg-white/5 text-orange-400 font-bold"><UserRound size={20} /> Atendimento</a>
-          <a href={getModuleUrl('cardapio', '/cardapio')} target="_blank" rel="noreferrer" className="flex items-center gap-3 p-3 rounded-xl hover:bg-white/5 text-secondary"><Utensils size={20} /> Cardápio</a>
-          <a href={getModuleUrl('cozinha', '/cozinha')} target="_blank" rel="noreferrer" className="flex items-center gap-3 p-3 rounded-xl hover:bg-white/5 text-gray-300"><ChefHat size={20} /> Produção</a>
-          <a href={getModuleUrl('tv', '/tv')} target="_blank" rel="noreferrer" className="flex items-center gap-3 p-3 rounded-xl hover:bg-white/5 text-gray-300"><Tv size={20} /> Painel TV</a>
-        </nav>
-        <div className="p-4 border-t border-white/10"><button onClick={onLogout} className="w-full flex items-center gap-3 p-3 text-red-400 font-bold"><LogOut size={18} /> Sair</button></div>
-      </aside>
-      <main className="flex-1 overflow-y-auto overflow-x-hidden md:p-8 p-4 bg-gray-50">
-        {billingStatus && !billingStatus.isBlockedByBilling && billingStatus.isExpiringSoon && onOpenBillingModal && (
-          <div className="mb-6 bg-amber-50 border-2 border-amber-300 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-sm no-print relative">
-            <div className="flex items-start sm:items-center gap-3 pr-8 sm:pr-0">
-              <div className="w-10 h-10 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
-                <Clock size={20} />
-              </div>
-              <div>
-                <p className="text-sm font-black text-amber-950">
-                  Lembrete: sua assinatura ({billingStatus.cycleLabel}) vence {billingStatus.daysRemaining === 1 ? 'amanhã' : `em ${billingStatus.daysRemaining ?? 0} dias`} ({billingStatus.formattedDueDate}).
-                </p>
-                <p className="text-xs font-bold text-amber-800">
-                  Valor: {new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(billingStatus.charge.finalAmount)} — pague antes do vencimento para evitar bloqueio automático.
-                </p>
-              </div>
+      {/* Desktop Sidebar */}
+      <aside className="w-60 bg-primary text-white hidden md:flex flex-col shrink-0 border-r border-black/10 no-print">
+        <div className="h-16 px-5 flex items-center gap-3 border-b border-white/10 shrink-0">
+          {settings.logoUrl ? (
+            <img
+              src={settings.logoUrl}
+              className="w-9 h-9 rounded-lg object-cover border border-white/20 shrink-0"
+              alt={settings.storeName}
+            />
+          ) : (
+            <div className="w-9 h-9 rounded-lg bg-white/15 flex items-center justify-center shrink-0">
+              <Store size={18} />
             </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={onOpenBillingModal}
-                className="flex-1 sm:flex-none px-4 py-2.5 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 shrink-0 shadow transition-colors"
-              >
-                <CreditCard size={16} /> Pagar Agora
-              </button>
-              {onDismissBillingReminder && (
+          )}
+          <span className="font-semibold text-sm truncate tracking-tight leading-snug">
+            {settings.storeName}
+          </span>
+        </div>
+
+        <nav className="flex-1 px-3 py-4 space-y-6 overflow-y-auto custom-scrollbar">
+          <div className="space-y-0.5">
+            <p className="px-3 pb-2 text-[11px] font-medium text-white/50">
+              Gestão
+            </p>
+            {allMenuItems.map((item) => {
+              const Icon = item.icon;
+              const active = isRouteActive(item.path);
+              return (
+                <Link
+                  key={item.to}
+                  to={item.to}
+                  className={`flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm transition-colors whitespace-nowrap ${
+                    active
+                      ? 'bg-white/15 text-white font-semibold'
+                      : 'text-white/75 hover:text-white hover:bg-white/10 font-medium'
+                  }`}
+                >
+                  <Icon size={18} className={active ? 'text-secondary shrink-0' : 'text-white/60 shrink-0'} />
+                  <span className="truncate">{item.label}</span>
+                </Link>
+              );
+            })}
+          </div>
+
+          <div className="space-y-0.5 pt-4 border-t border-white/10">
+            <p className="px-3 pb-2 text-[11px] font-medium text-white/50">
+              Módulos externos
+            </p>
+            {externalModules.map((mod) => {
+              const Icon = mod.icon;
+              return (
+                <a
+                  key={mod.route}
+                  href={getModuleUrl(mod.type, mod.route)}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-sm font-medium text-white/75 hover:text-white hover:bg-white/10 transition-colors whitespace-nowrap"
+                >
+                  <span className="flex items-center gap-3 min-w-0">
+                    <Icon size={17} className="text-white/55 shrink-0" />
+                    <span className="truncate">{mod.label}</span>
+                  </span>
+                  <ExternalLink size={12} className="text-white/35 shrink-0" />
+                </a>
+              );
+            })}
+          </div>
+        </nav>
+
+        <div className="p-3 border-t border-white/10 shrink-0">
+          <button
+            onClick={onLogout}
+            className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium text-white/75 hover:text-white hover:bg-white/10 transition-colors"
+          >
+            <LogOut size={17} className="shrink-0" />
+            <span>Sair da conta</span>
+          </button>
+        </div>
+      </aside>
+
+      {/* Main Content Area */}
+      <main className="flex-1 overflow-y-auto overflow-x-hidden px-4 py-5 md:px-8 md:py-7 pb-24 md:pb-10 bg-slate-50">
+        <div className="max-w-7xl mx-auto">
+          {billingStatus && !billingStatus.isBlockedByBilling && billingStatus.isExpiringSoon && onOpenBillingModal && (
+            <div className="mb-6 bg-amber-50 border border-amber-200 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 no-print relative">
+              <div className="flex items-start sm:items-center gap-3 pr-8 sm:pr-0">
+                <div className="w-9 h-9 rounded-lg bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+                  <Clock size={18} />
+                </div>
+                <div className="text-sm">
+                  <p className="font-semibold text-amber-950">
+                    Assinatura ({billingStatus.cycleLabel}) vence {billingStatus.daysRemaining === 1 ? 'amanhã' : `em ${billingStatus.daysRemaining ?? 0} dias`} ({billingStatus.formattedDueDate})
+                  </p>
+                  <p className="text-xs text-amber-800 mt-0.5 tabular-nums">
+                    Valor: {new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(billingStatus.charge.finalAmount)} · Pague antes do vencimento para evitar bloqueio automático.
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
                 <button
                   type="button"
-                  onClick={onDismissBillingReminder}
-                  aria-label="Fechar lembrete de vencimento"
-                  title="Fechar lembrete"
-                  className="p-2 rounded-xl text-amber-800 hover:bg-amber-200/70 transition-colors absolute top-3 right-3 sm:static"
+                  onClick={onOpenBillingModal}
+                  className="flex-1 sm:flex-none min-h-[40px] px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 shrink-0 transition-colors whitespace-nowrap"
                 >
-                  <X size={18} />
+                  <CreditCard size={15} /> Pagar agora
                 </button>
-              )}
+                {onDismissBillingReminder && (
+                  <button
+                    type="button"
+                    onClick={onDismissBillingReminder}
+                    aria-label="Fechar lembrete de vencimento"
+                    title="Fechar lembrete"
+                    className="p-2 rounded-lg text-amber-800 hover:bg-amber-200/60 transition-colors absolute top-2.5 right-2.5 sm:static"
+                  >
+                    <X size={16} />
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+          <Outlet />
+        </div>
+      </main>
+
+      {/* Fixed Thumb-Zone Mobile Bottom Tab Bar (5 evenly distributed slots, 64px) */}
+      <nav
+        aria-label="Navegação principal"
+        className="fixed bottom-0 left-0 right-0 bg-white/95 backdrop-blur-md border-t border-slate-200 md:hidden z-40 no-print pb-safe"
+      >
+        <div className="grid grid-cols-5 h-16 items-center">
+          {primaryMenuItems.map((item) => {
+            const Icon = item.icon;
+            const active = isRouteActive(item.path);
+            return (
+              <Link
+                key={item.to}
+                to={item.to}
+                className={`flex flex-col items-center justify-center h-full min-h-[44px] gap-1 transition-colors ${
+                  active ? 'text-slate-900 font-semibold' : 'text-slate-400 hover:text-slate-600'
+                }`}
+              >
+                <Icon size={20} strokeWidth={active ? 2.25 : 1.75} />
+                <span className="text-[11px] leading-none truncate max-w-full px-1">{item.label}</span>
+              </Link>
+            );
+          })}
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen(true)}
+            className={`flex flex-col items-center justify-center h-full min-h-[44px] gap-1 transition-colors ${
+              mobileMenuOpen || isSecondaryRouteActive
+                ? 'text-slate-900 font-semibold'
+                : 'text-slate-400 hover:text-slate-600'
+            }`}
+          >
+            <Menu size={20} strokeWidth={mobileMenuOpen || isSecondaryRouteActive ? 2.25 : 1.75} />
+            <span className="text-[11px] leading-none">Mais</span>
+          </button>
+        </div>
+      </nav>
+
+      {/* Mobile Bottom Sheet Drawer for Secondary Pages & External Modules */}
+      {mobileMenuOpen && (
+        <div
+          className="fixed inset-0 z-50 md:hidden bg-slate-900/50 backdrop-blur-[2px] flex items-end no-print"
+          onClick={() => setMobileMenuOpen(false)}
+        >
+          <div
+            className="w-full bg-white rounded-t-2xl border-t border-slate-200 max-h-[85vh] flex flex-col animate-sheet-up pb-safe"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="w-10 h-1 bg-slate-300 rounded-full mx-auto mt-3 mb-1 shrink-0" />
+            <div className="px-5 py-3 border-b border-slate-100 flex items-center justify-between shrink-0">
+              <div className="min-w-0">
+                <p className="text-sm font-bold text-slate-900 truncate">{settings.storeName}</p>
+                <p className="text-xs text-slate-500">Menu e atalhos rápidos</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(false)}
+                aria-label="Fechar menu"
+                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            <div className="overflow-y-auto px-4 py-4 space-y-5">
+              <div>
+                <p className="px-2 pb-2 text-xs font-medium text-slate-500">Administração</p>
+                <div className="bg-slate-50 rounded-xl border border-slate-200 divide-y divide-slate-200/70 overflow-hidden">
+                  {secondaryMenuItems.map((item) => {
+                    const Icon = item.icon;
+                    const active = isRouteActive(item.path);
+                    return (
+                      <Link
+                        key={item.to}
+                        to={item.to}
+                        onClick={() => setMobileMenuOpen(false)}
+                        className={`min-h-[48px] px-4 py-3 flex items-center justify-between text-sm transition-colors ${
+                          active ? 'bg-white text-slate-900 font-semibold' : 'text-slate-700 hover:bg-white'
+                        }`}
+                      >
+                        <span className="flex items-center gap-3">
+                          <Icon size={18} className={active ? 'text-slate-900' : 'text-slate-500'} />
+                          {item.label}
+                        </span>
+                        <ChevronRight size={16} className="text-slate-400" />
+                      </Link>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <p className="px-2 pb-2 text-xs font-medium text-slate-500">Abrir módulo</p>
+                <div className="grid grid-cols-2 gap-2">
+                  {externalModules.map((mod) => {
+                    const Icon = mod.icon;
+                    return (
+                      <a
+                        key={mod.route}
+                        href={getModuleUrl(mod.type, mod.route)}
+                        target="_blank"
+                        rel="noreferrer"
+                        onClick={() => setMobileMenuOpen(false)}
+                        className="min-h-[48px] px-3.5 py-3 bg-white border border-slate-200 rounded-xl flex items-center gap-2.5 text-sm font-medium text-slate-800 hover:bg-slate-50 active:scale-[0.98] transition-all"
+                      >
+                        <Icon size={17} className="text-slate-500 shrink-0" />
+                        <span className="truncate">{mod.label}</span>
+                      </a>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  onLogout();
+                }}
+                className="w-full min-h-[48px] px-4 py-3 bg-red-50 border border-red-200 text-red-700 rounded-xl text-sm font-semibold flex items-center justify-center gap-2 hover:bg-red-100 transition-colors"
+              >
+                <LogOut size={18} /> Sair da conta
+              </button>
             </div>
           </div>
-        )}
-        <Outlet />
-      </main>
-      <nav className="fixed bottom-0 left-0 right-0 bg-white border-t h-20 md:hidden flex items-center overflow-x-auto no-scrollbar z-50 no-print px-2">
-        {menuItems.map(item => (
-          <Link key={item.to} to={item.to} className={`flex flex-col items-center justify-center gap-1 flex-shrink-0 min-w-[72px] h-full ${location.pathname + location.search === item.to ? 'text-secondary' : 'text-gray-400'}`}>
-            {item.icon}
-            <span className="text-[9px] font-bold uppercase truncate w-full text-center px-1">{item.label}</span>
-          </Link>
-        ))}
-        <a href={getModuleUrl('entregador', '/entregas')} target="_blank" rel="noreferrer" className="flex flex-col items-center justify-center gap-1 flex-shrink-0 min-w-[72px] h-full text-blue-500">
-          <Truck size={20} />
-          <span className="text-[9px] font-bold uppercase truncate w-full text-center px-1">Entregas</span>
-        </a>
-        <button onClick={onLogout} className="flex flex-col items-center justify-center gap-1 flex-shrink-0 min-w-[72px] h-full text-red-500">
-          <LogOut size={20} />
-          <span className="text-[9px] font-bold uppercase truncate w-full text-center px-1">Sair</span>
-        </button>
-      </nav>
+        </div>
+      )}
     </div>
   );
 }

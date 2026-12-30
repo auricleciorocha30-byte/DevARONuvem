@@ -486,7 +486,7 @@ const OrdersList: React.FC<Props> = ({ orders, updateStatus, products, addOrder,
   };
 
   return (
-    <div className="space-y-6 text-zinc-900">
+    <div className="space-y-5 text-slate-900">
       <style>{`
         @media print {
           @page { size: portrait; margin: 0; }
@@ -508,315 +508,377 @@ const OrdersList: React.FC<Props> = ({ orders, updateStatus, products, addOrder,
         }
       `}</style>
 
-      <div className="flex flex-wrap gap-4 items-center justify-between">
-          <div className="flex gap-2 overflow-x-auto pb-2 no-scrollbar">
-              {[
-                'TODOS',
-                ...(isTablesEnabled ? ['MESA'] : []),
-                ...(isCommandsEnabled ? ['COMANDA'] : []),
-                'BALCAO',
-                'ENTREGA',
-                'FINALIZADOS'
-              ].map(f => (
-                <button key={f} onClick={() => setFilterType(f as any)} className={`px-6 py-2.5 rounded-2xl font-bold text-sm border transition-all ${filterType === f ? 'bg-primary text-white border-primary shadow-md' : 'bg-white text-gray-400 border-gray-100'}`}>
-                  {f === 'BALCAO' ? 'RETIRADA / VIAGEM' : f}
-                </button>
-              ))}
-          </div>
+      {/* Header & Filter Bar */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="inline-flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200 overflow-x-auto no-scrollbar max-w-full">
+          {[
+            'TODOS',
+            ...(isTablesEnabled ? ['MESA'] : []),
+            ...(isCommandsEnabled ? ['COMANDA'] : []),
+            'BALCAO',
+            'ENTREGA',
+            'FINALIZADOS'
+          ].map(f => {
+            const label =
+              f === 'TODOS' ? 'Todos' :
+              f === 'MESA' ? 'Mesas' :
+              f === 'COMANDA' ? 'Comandas' :
+              f === 'BALCAO' ? 'Retirada' :
+              f === 'ENTREGA' ? 'Entrega' : 'Finalizados';
+            return (
+              <button
+                key={f}
+                onClick={() => setFilterType(f as any)}
+                className={`min-h-[38px] px-3.5 py-1.5 rounded-lg font-medium text-sm whitespace-nowrap transition-colors ${
+                  filterType === f
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {label}
+              </button>
+            );
+          })}
+        </div>
 
-          <div className="relative group w-full md:w-80">
-            <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none text-gray-400 group-focus-within:text-primary transition-colors">
-              <Search size={18} />
-            </div>
-            <input 
-              type="text"
-              placeholder={isTablesEnabled ? "Pesquisar pedido, cliente, mesa..." : "Pesquisar pedido, cliente..."}
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              className="w-full pl-11 pr-4 py-3 bg-white border border-gray-100 rounded-2xl text-sm font-medium focus:outline-none focus:ring-4 focus:ring-primary/10 focus:border-primary transition-all shadow-sm"
-            />
+        <div className="relative w-full sm:w-80">
+          <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
+            <Search size={17} />
           </div>
+          <input
+            type="text"
+            placeholder={isTablesEnabled ? "Buscar pedido, cliente ou mesa..." : "Buscar pedido ou cliente..."}
+            value={searchTerm}
+            onChange={(e) => setSearchTerm(e.target.value)}
+            className="w-full min-h-[44px] pl-10 pr-4 py-2.5 bg-white border border-slate-200 rounded-xl text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-900/10 focus:border-slate-400 transition-colors"
+          />
+        </div>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 max-h-[calc(100vh-200px)] overflow-y-auto pr-2 pb-10 custom-scrollbar">
-        {currentGroups.map(group => (
-          <div key={group.id} className="bg-white rounded-[2rem] p-6 shadow-sm border border-gray-100 flex flex-col hover:shadow-xl transition-all relative overflow-hidden group">
-            <div className="absolute top-0 right-0 p-2 bg-gray-50 rounded-bl-2xl">
-                <span className="text-[8px] font-black text-gray-300 uppercase">#{group.displayId || String(group.id).slice(-4)}</span>
-            </div>
+      {/* Empty State */}
+      {currentGroups.length === 0 && (
+        <div className="bg-white border border-slate-200 rounded-xl py-16 px-6 text-center">
+          <p className="text-sm font-medium text-slate-700">Nenhum pedido encontrado</p>
+          <p className="text-xs text-slate-500 mt-1">Tente alterar o filtro ou termo de busca.</p>
+        </div>
+      )}
 
-            <div className="flex justify-between items-start mb-4">
-              <div className="flex-1 min-w-0">
-                <div className="flex flex-wrap gap-2 mb-2">
-                  <span className={`px-3 py-1 rounded-full text-[9px] font-black uppercase tracking-widest ${group.type === 'ENTREGA' ? 'bg-green-100 text-green-600' : group.type === 'MESA' ? 'bg-blue-100 text-blue-600' : 'bg-orange-100 text-orange-600'}`}>
-                    {group.type === 'BALCAO' ? 'RETIRADA / VIAGEM' : group.type} {group.tableNumber && `(Mesa ${group.tableNumber})`}
-                  </span>
-                  {group.waitstaffName && (
-                    <span className="bg-zinc-100 text-zinc-600 px-2 py-1 rounded-full text-[8px] font-black uppercase tracking-widest flex items-center gap-1">
-                      <UserRound size={10} /> {group.waitstaffName}
-                    </span>
-                  )}
-                  {group.deliveryDriverId === 'OUTROS_MEIOS' && (
-                    <span className="bg-indigo-100 text-indigo-700 px-2 py-1 rounded-full text-[8px] font-black uppercase tracking-widest flex items-center gap-1">
-                      Outros Meios (Fora do App)
-                    </span>
-                  )}
-                  <span className="bg-zinc-100 text-zinc-600 px-2 py-1 rounded-full text-[8px] font-black uppercase flex items-center gap-1">
-                    <Clock size={10} /> {new Date(group.createdAt).toLocaleDateString('pt-BR')} {new Date(group.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                  </span>
-                </div>
-                <h3 className="text-lg font-bold text-gray-800 truncate">
-                  {group.customerName ? `${group.customerName} #${group.displayId || String(group.id).slice(-4)}` : `Pedido #${group.displayId || String(group.id).slice(-4)}`}
-                </h3>
-              </div>
-              <button onClick={() => handlePrint(group)} className="p-3 bg-gray-50 text-gray-400 hover:text-orange-500 rounded-xl transition-colors shrink-0"><Printer size={20} /></button>
-            </div>
+      {/* Orders Grid */}
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 pb-6">
+        {currentGroups.map(group => {
+          const typeLabel = group.type === 'BALCAO' ? 'Retirada' : group.type === 'ENTREGA' ? 'Entrega' : group.type === 'MESA' ? 'Mesa' : 'Comanda';
+          const typeColor = group.type === 'ENTREGA' ? 'text-emerald-700' : group.type === 'MESA' ? 'text-blue-700' : 'text-amber-700';
+          const displayCode = group.displayId || String(group.id).slice(-4);
+          const timeStr = new Date(group.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+          const dateStr = new Date(group.createdAt).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
+          const shouldDispatch = group.type === 'ENTREGA' && group.status !== 'ENVIADO_PARA_ENTREGA' && group.deliveryDriverId !== 'OUTROS_MEIOS' && !['SAIU_PARA_ENTREGA', 'CHEGUEI_NA_ORIGEM'].includes(group.status);
 
-            {(group.customerPhone || group.deliveryAddress || group.customerCpf || group.scheduledTime) && (
-              <div className="mb-4 p-4 bg-gray-50 rounded-2xl border border-gray-100 space-y-2">
-                 {group.scheduledTime && (
-                    <div className="flex items-center gap-2 bg-indigo-50 border border-indigo-100 p-2.5 rounded-xl text-indigo-700 font-bold text-xs mb-1">
-                       <Clock size={14} className="animate-pulse" />
-                       <span>Agendado para: {group.scheduledTime}</span>
-                    </div>
-                 )}
-                 {(group.customerPhone || group.customerCpf) && (
-                    <div className="flex items-center justify-between">
-                        <div className="flex flex-col gap-1">
-                            {group.customerPhone && (
-                              <div className="flex items-center gap-2">
-                                <Phone size={14} className="text-gray-400" />
-                                <span className="text-xs font-bold text-gray-700">{group.customerPhone}</span>
-                              </div>
-                            )}
-                            {group.customerCpf && (
-                              <div className="flex items-center gap-2">
-                                <User size={14} className="text-gray-400" />
-                                <span className="text-[10px] font-medium text-gray-500">CPF: {group.customerCpf}</span>
-                              </div>
-                            )}
-                        </div>
-                        {group.customerPhone && (
-                          <a href={`https://wa.me/55${group.customerPhone.replace(/\D/g, '')}`} target="_blank" className="p-1 bg-green-500 text-white rounded-lg self-start"><MessageSquare size={12} /></a>
-                        )}
-                    </div>
-                 )}
-                 {group.deliveryAddress && (
-                    <div className="flex items-start gap-2 pt-1 border-t border-gray-200 mt-1">
-                        <MapPin size={14} className="text-red-400 shrink-0 mt-0.5" />
-                        <span className="text-[10px] font-medium text-gray-600 leading-tight">{group.deliveryAddress}</span>
-                    </div>
-                 )}
-              </div>
-            )}
-
-            <div className="flex-1 space-y-2 mb-6 border-t pt-4 max-h-48 overflow-y-auto custom-scrollbar">
-              {group.items.map((item, idx) => (
-                <div key={idx} className="flex flex-col text-sm">
-                  <div className="flex justify-between items-center">
-                    <span className="text-gray-700 font-medium">
-                      <strong className="bg-zinc-100 px-1.5 py-0.5 rounded mr-1.5">{item.isByWeight ? `${item.quantity.toFixed(3)}kg` : `${item.quantity}x`}</strong> 
-                      {item.name}
+          return (
+            <div key={group.id} className="bg-white rounded-xl p-4 sm:p-5 border border-slate-200 flex flex-col hover:border-slate-300 transition-colors">
+              {/* Top Meta & Print */}
+              <div className="flex items-start justify-between gap-3 mb-3">
+                <div className="flex-1 min-w-0">
+                  <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs mb-1">
+                    <span className={`font-semibold ${typeColor}`}>
+                      {typeLabel}{group.tableNumber ? ` ${group.tableNumber}` : ''}
                     </span>
-                    <span className="font-mono font-bold text-xs text-gray-400">R$ {(item.price * item.quantity).toFixed(2)}</span>
+                    <span className="text-slate-300">·</span>
+                    <span className="font-mono text-slate-500 tabular-nums">{dateStr} {timeStr}</span>
+                    {group.waitstaffName && (
+                      <>
+                        <span className="text-slate-300">·</span>
+                        <span className="text-slate-600 truncate max-w-[140px]">{group.waitstaffName}</span>
+                      </>
+                    )}
+                    {group.deliveryDriverId === 'OUTROS_MEIOS' && (
+                      <>
+                        <span className="text-slate-300">·</span>
+                        <span className="text-indigo-700 font-medium">Fora do app</span>
+                      </>
+                    )}
                   </div>
-                  {item.isCombo && getComboItems(item.comboItems).length > 0 && (
-                    <div className="mt-1 pl-4 flex flex-col gap-0.5 border-l-2 border-amber-200">
-                      {getComboItems(item.comboItems).map((comp, cIdx) => (
-                        <p key={cIdx} className="text-[11px] text-amber-700 font-medium">
-                          ★ {comp.quantity * item.quantity}x {comp.name}
-                        </p>
-                      ))}
+                  <h3 className="text-base font-semibold text-slate-900 truncate">
+                    {group.customerName ? group.customerName : `Pedido`}
+                    <span className="ml-1.5 font-mono text-xs font-medium text-slate-500">#{displayCode}</span>
+                  </h3>
+                </div>
+                <button
+                  onClick={() => handlePrint(group)}
+                  title="Imprimir pedido"
+                  className="w-10 h-10 flex items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-50 transition-colors shrink-0"
+                >
+                  <Printer size={17} />
+                </button>
+              </div>
+
+              {/* Customer Details */}
+              {(group.customerPhone || group.deliveryAddress || group.customerCpf || group.scheduledTime) && (
+                <div className="mb-3 p-3 bg-slate-50 rounded-lg border border-slate-100 space-y-2 text-xs">
+                  {group.scheduledTime && (
+                    <div className="flex items-center gap-2 text-indigo-700 font-medium">
+                      <Clock size={14} className="shrink-0" />
+                      <span>Agendado para {group.scheduledTime}</span>
+                    </div>
+                  )}
+                  {(group.customerPhone || group.customerCpf) && (
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="space-y-0.5 min-w-0">
+                        {group.customerPhone && (
+                          <div className="flex items-center gap-1.5 text-slate-700 font-medium tabular-nums">
+                            <Phone size={13} className="text-slate-400 shrink-0" />
+                            <span>{group.customerPhone}</span>
+                          </div>
+                        )}
+                        {group.customerCpf && (
+                          <div className="flex items-center gap-1.5 text-slate-500 tabular-nums">
+                            <User size={13} className="text-slate-400 shrink-0" />
+                            <span>CPF {group.customerCpf}</span>
+                          </div>
+                        )}
+                      </div>
+                      {group.customerPhone && (
+                        <a
+                          href={`https://wa.me/55${group.customerPhone.replace(/\D/g, '')}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          title="Chamar no WhatsApp"
+                          className="w-8 h-8 flex items-center justify-center bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg shrink-0 transition-colors"
+                        >
+                          <MessageSquare size={14} />
+                        </a>
+                      )}
+                    </div>
+                  )}
+                  {group.deliveryAddress && (
+                    <div className="flex items-start gap-1.5 pt-1.5 border-t border-slate-200/70 text-slate-600">
+                      <MapPin size={13} className="text-slate-400 shrink-0 mt-0.5" />
+                      <span className="leading-snug">{group.deliveryAddress}</span>
                     </div>
                   )}
                 </div>
-              ))}
-              {group.deliveryFee && group.deliveryFee > 0 ? (
-                <div className="flex justify-between items-center text-sm pt-2 border-t border-gray-100">
-                  <span className="text-gray-700 font-medium">Taxa de Entrega</span>
-                  <span className="font-mono font-bold text-xs text-gray-400">R$ {group.deliveryFee.toFixed(2)}</span>
-                </div>
-              ) : null}
-            </div>
+              )}
 
-            {group.notes.length > 0 && (
-                <div className="mb-4 p-3 bg-orange-50 rounded-xl border border-orange-100">
-                    <p className="text-[8px] font-black uppercase text-orange-400 tracking-widest mb-1">Observações</p>
-                    {group.notes.map((n, i) => <p key={i} className="text-[10px] text-orange-800 italic leading-snug">"{n}"</p>)}
-                </div>
-            )}
-
-            <div className="border-t pt-4 space-y-3">
-              <div className="flex justify-between items-center">
-                <div className="flex items-center gap-2">
-                   <div className="p-2 bg-gray-50 rounded-lg">{getPaymentIcon(group.paymentMethod)}</div>
-                   <div>
-                      <p className="text-[8px] font-black text-gray-300 uppercase leading-none">Pagamento</p>
-                      <div className="flex flex-col">
-                        <p className="text-[10px] font-bold text-gray-700 uppercase">
-                          {group.paymentMethod === 'CARTAO' && group.installments ? `Crédito (${group.installments}x)` : group.paymentMethod || 'A Definir'}
-                        </p>
-                        {group.cardFee && group.cardFee > 0 ? (
-                          <span className="text-[9px] text-blue-600 font-bold leading-tight">
-                            taxa: +R$ {group.cardFee.toFixed(2)}
-                          </span>
-                        ) : null}
+              {/* Items List */}
+              <div className="flex-1 space-y-2 mb-4 border-t border-slate-100 pt-3 max-h-48 overflow-y-auto custom-scrollbar">
+                {group.items.map((item, idx) => (
+                  <div key={idx} className="flex flex-col text-sm">
+                    <div className="flex justify-between items-baseline gap-2">
+                      <span className="text-slate-800 leading-snug">
+                        <span className="font-mono text-xs font-semibold text-slate-900 mr-1.5 tabular-nums">
+                          {item.isByWeight ? `${item.quantity.toFixed(3)}kg` : `${item.quantity}x`}
+                        </span>
+                        {item.name}
+                      </span>
+                      <span className="font-mono text-xs text-slate-500 tabular-nums shrink-0">
+                        R$ {(item.price * item.quantity).toFixed(2)}
+                      </span>
+                    </div>
+                    {item.isCombo && getComboItems(item.comboItems).length > 0 && (
+                      <div className="mt-1 pl-3 flex flex-col gap-0.5 border-l border-slate-200">
+                        {getComboItems(item.comboItems).map((comp, cIdx) => (
+                          <p key={cIdx} className="text-xs text-slate-500">
+                            {comp.quantity * item.quantity}x {comp.name}
+                          </p>
+                        ))}
                       </div>
-                   </div>
-                </div>
-                <div className="text-right">
-                  {group.discountAmount ? (
-                    <p className="text-[10px] font-bold text-green-600 leading-none mb-1" title={group.couponApplied || 'Desconto'}>
-                      {group.couponApplied?.includes('Desconto Manual') ? 'Desc. PDV' : 'Desconto'}: -R$ {group.discountAmount.toFixed(2)}
-                    </p>
-                  ) : null}
-                  {group.serviceFee ? (
-                    <p className="text-[10px] font-bold text-gray-500 leading-none mb-1">Comissão: R$ {group.serviceFee.toFixed(2)}</p>
-                  ) : null}
-                  <p className="text-2xl font-brand font-bold text-primary">R$ {group.total.toFixed(2)}</p>
-                </div>
+                    )}
+                  </div>
+                ))}
+                {group.deliveryFee && group.deliveryFee > 0 ? (
+                  <div className="flex justify-between items-baseline text-xs pt-2 border-t border-slate-100 text-slate-500">
+                    <span>Taxa de entrega</span>
+                    <span className="font-mono tabular-nums">R$ {group.deliveryFee.toFixed(2)}</span>
+                  </div>
+                ) : null}
               </div>
 
-              {group.changeFor ? (
-                <div className="flex items-center justify-between p-3 bg-blue-50 rounded-xl border border-blue-100">
-                    <div className="flex items-center gap-2">
-                        <Banknote size={16} className="text-blue-500" />
-                        <span className="text-[10px] font-black uppercase text-blue-700 tracking-widest">Troco p/ R$ {group.changeFor.toFixed(2)}</span>
-                    </div>
-                    <span className="text-sm font-black text-blue-800">R$ {(group.changeFor - group.total).toFixed(2)}</span>
+              {group.notes.length > 0 && (
+                <div className="mb-3 px-3 py-2 bg-amber-50 rounded-lg border border-amber-200/70">
+                  <p className="text-xs font-medium text-amber-800 mb-0.5">Observações</p>
+                  {group.notes.map((n, i) => (
+                    <p key={i} className="text-xs text-amber-900 leading-snug">{n}</p>
+                  ))}
                 </div>
-              ) : null}
+              )}
 
-              <div className="flex flex-wrap gap-2">
-                 {['AGUARDANDO', 'PAGO', 'NOVO', 'AGUARDANDO_PAGAMENTO', 'PENDENTE'].includes(group.status || 'NOVO') && (
-                   <button 
-                    disabled={isProcessing}
-                    onClick={() => handleStatusUpdate(group, 'PREPARANDO')} 
-                    className={`flex-1 py-3.5 bg-blue-600 text-white rounded-xl text-[10px] font-black uppercase tracking-widest shadow-lg active:scale-95 transition-all ${isProcessing ? 'opacity-50 cursor-not-allowed' : ''}`}
-                   >
-                    Aceitar (Preparar)
-                   </button>
-                 )}
-                 {group.status === 'PREPARANDO' && (
-                   <button 
-                    disabled={isProcessing}
-                    onClick={() => handleStatusUpdate(group, 'PRONTO')} 
-                    className={`flex-1 py-3.5 bg-secondary text-white rounded-xl text-[10px] font-black uppercase tracking-widest shadow-lg active:scale-95 transition-all ${isProcessing ? 'opacity-50 cursor-not-allowed' : ''}`}
-                   >
-                    Sinalizar Pronto
-                   </button>
-                 )}
-                 {group.status !== 'ENTREGUE' && (
-                   <button 
-                    disabled={isProcessing}
-                    onClick={() => handleStatusUpdate(group, (group.type === 'ENTREGA' && group.status !== 'ENVIADO_PARA_ENTREGA' && group.deliveryDriverId !== 'OUTROS_MEIOS' && !['SAIU_PARA_ENTREGA', 'CHEGUEI_NA_ORIGEM'].includes(group.status)) ? 'ENVIADO_PARA_ENTREGA' : 'ENTREGUE')} 
-                    className={`flex-1 py-3.5 bg-green-600 text-white rounded-xl text-[10px] font-black uppercase tracking-widest shadow-lg active:scale-95 transition-all ${isProcessing ? 'opacity-50 cursor-not-allowed' : ''}`}
-                   >
-                    {group.type === 'ENTREGA' && group.status !== 'ENVIADO_PARA_ENTREGA' && group.deliveryDriverId !== 'OUTROS_MEIOS' && !['SAIU_PARA_ENTREGA', 'CHEGUEI_NA_ORIGEM'].includes(group.status) ? 'Enviar p/ Entrega' : 'Finalizar'}
-                   </button>
-                 )}
-                 
-                 {settings.focusNfeToken && (
-                   <div className="flex-1 flex gap-2 min-w-full">
-                     {(!group.nfceReference || group.nfceStatus === 'CANCELLED') ? (
+              {/* Payment & Total */}
+              <div className="border-t border-slate-100 pt-3 space-y-3">
+                <div className="flex justify-between items-end gap-3">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <div className="w-8 h-8 rounded-lg bg-slate-50 border border-slate-200 flex items-center justify-center shrink-0">
+                      {getPaymentIcon(group.paymentMethod)}
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-xs font-medium text-slate-800 truncate">
+                        {group.paymentMethod === 'CARTAO' && group.installments
+                          ? `Crédito ${group.installments}x`
+                          : group.paymentMethod || 'A definir'}
+                      </p>
+                      {group.cardFee && group.cardFee > 0 ? (
+                        <p className="text-xs text-slate-500 tabular-nums">
+                          Taxa +R$ {group.cardFee.toFixed(2)}
+                        </p>
+                      ) : null}
+                    </div>
+                  </div>
+                  <div className="text-right shrink-0">
+                    {group.discountAmount ? (
+                      <p className="text-xs text-emerald-700 tabular-nums" title={group.couponApplied || 'Desconto'}>
+                        {group.couponApplied?.includes('Desconto Manual') ? 'Desc. PDV' : 'Desc.'} -R$ {group.discountAmount.toFixed(2)}
+                      </p>
+                    ) : null}
+                    {group.serviceFee ? (
+                      <p className="text-xs text-slate-500 tabular-nums">Comissão R$ {group.serviceFee.toFixed(2)}</p>
+                    ) : null}
+                    <p className="text-lg font-bold text-slate-900 tabular-nums leading-tight">
+                      R$ {group.total.toFixed(2)}
+                    </p>
+                  </div>
+                </div>
+
+                {group.changeFor ? (
+                  <div className="flex items-center justify-between px-3 py-2 bg-slate-50 rounded-lg border border-slate-200 text-xs">
+                    <span className="flex items-center gap-1.5 text-slate-600 font-medium">
+                      <Banknote size={14} className="text-slate-500" />
+                      <span>Troco para R$ {group.changeFor.toFixed(2)}</span>
+                    </span>
+                    <span className="font-semibold text-slate-900 tabular-nums">
+                      R$ {(group.changeFor - group.total).toFixed(2)}
+                    </span>
+                  </div>
+                ) : null}
+
+                {/* Actions */}
+                <div className="flex flex-wrap gap-2">
+                  {['AGUARDANDO', 'PAGO', 'NOVO', 'AGUARDANDO_PAGAMENTO', 'PENDENTE'].includes(group.status || 'NOVO') && (
+                    <button
+                      disabled={isProcessing}
+                      onClick={() => handleStatusUpdate(group, 'PREPARANDO')}
+                      className={`flex-1 min-h-[42px] px-3 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-semibold transition-colors ${isProcessing ? 'opacity-50 cursor-not-allowed' : ''}`}
+                    >
+                      Aceitar e preparar
+                    </button>
+                  )}
+                  {group.status === 'PREPARANDO' && (
+                    <button
+                      disabled={isProcessing}
+                      onClick={() => handleStatusUpdate(group, 'PRONTO')}
+                      className={`flex-1 min-h-[42px] px-3 py-2 bg-amber-500 hover:bg-amber-600 text-slate-950 rounded-lg text-xs font-semibold transition-colors ${isProcessing ? 'opacity-50 cursor-not-allowed' : ''}`}
+                    >
+                      Marcar pronto
+                    </button>
+                  )}
+                  {group.status !== 'ENTREGUE' && (
+                    <button
+                      disabled={isProcessing}
+                      onClick={() => handleStatusUpdate(group, shouldDispatch ? 'ENVIADO_PARA_ENTREGA' : 'ENTREGUE')}
+                      className={`flex-1 min-h-[42px] px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold transition-colors ${isProcessing ? 'opacity-50 cursor-not-allowed' : ''}`}
+                    >
+                      {shouldDispatch ? 'Enviar para entrega' : 'Finalizar'}
+                    </button>
+                  )}
+
+                  {settings.focusNfeToken && (
+                    <div className="flex-1 flex gap-2 min-w-full">
+                      {(!group.nfceReference || group.nfceStatus === 'CANCELLED') ? (
                         <button
                           onClick={() => handleEmitNfce(group)}
                           disabled={!!isEmittingNfce}
-                          className="flex-1 flex items-center justify-center gap-2 py-3.5 bg-indigo-600 text-white rounded-xl text-[10px] font-black uppercase tracking-widest shadow-lg"
+                          className="flex-1 min-h-[40px] flex items-center justify-center gap-1.5 px-3 py-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-800 rounded-lg text-xs font-medium transition-colors"
                         >
                           {isEmittingNfce === group.id ? <Loader2 className="animate-spin" size={14} /> : <FileText size={14} />}
-                          EMITIR NFC-E
+                          Emitir NFC-e
                         </button>
-                     ) : (
-                       <>
-                        <button
-                          onClick={() => handleConsultNfce(group)}
-                          disabled={!!isEmittingNfce}
-                          className="flex-1 flex items-center justify-center gap-2 py-3.5 bg-blue-600 text-white rounded-xl text-[10px] font-black uppercase tracking-widest shadow-lg"
-                        >
-                          {isEmittingNfce === group.id ? <Loader2 className="animate-spin" size={14} /> : <Search size={14} />}
-                          CONSULTAR / IMPRIMIR
-                        </button>
-                        {group.nfceStatus === 'AUTHORIZED' && (
+                      ) : (
+                        <>
                           <button
-                            onClick={() => handleCancelNfce(group)}
+                            onClick={() => handleConsultNfce(group)}
                             disabled={!!isEmittingNfce}
-                            className="flex-1 flex items-center justify-center gap-2 py-3.5 bg-red-600 text-white rounded-xl text-[10px] font-black uppercase tracking-widest shadow-lg"
+                            className="flex-1 min-h-[40px] flex items-center justify-center gap-1.5 px-3 py-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-800 rounded-lg text-xs font-medium transition-colors"
                           >
-                            {isEmittingNfce === group.id ? <Loader2 className="animate-spin" size={14} /> : <Trash2 size={14} />}
-                            CANCELAR NFC-E
+                            {isEmittingNfce === group.id ? <Loader2 className="animate-spin" size={14} /> : <Search size={14} />}
+                            Consultar NFC-e
                           </button>
-                        )}
-                       </>
-                     )}
-                   </div>
-                 )}
+                          {group.nfceStatus === 'AUTHORIZED' && (
+                            <button
+                              onClick={() => handleCancelNfce(group)}
+                              disabled={!!isEmittingNfce}
+                              className="flex-1 min-h-[40px] flex items-center justify-center gap-1.5 px-3 py-2 bg-white border border-red-200 hover:bg-red-50 text-red-700 rounded-lg text-xs font-medium transition-colors"
+                            >
+                              {isEmittingNfce === group.id ? <Loader2 className="animate-spin" size={14} /> : <Trash2 size={14} />}
+                              Cancelar NFC-e
+                            </button>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  )}
 
-                 {group.status !== 'ENTREGUE' && (
-                   <button 
-                    disabled={isProcessing}
-                    onClick={() => { if(window.confirm('Tem certeza que deseja cancelar este pedido? O estoque será restaurado.')) handleStatusUpdate(group, 'CANCELADO'); }} 
-                    className={`flex-1 py-3.5 bg-red-500 text-white rounded-xl text-[10px] font-black uppercase tracking-widest shadow-lg active:scale-95 transition-all ${isProcessing ? 'opacity-50 cursor-not-allowed' : ''}`}
-                   >
-                    Cancelar
-                   </button>
-                 )}
+                  {group.status !== 'ENTREGUE' && (
+                    <button
+                      disabled={isProcessing}
+                      onClick={() => { if (window.confirm('Tem certeza que deseja cancelar este pedido? O estoque será restaurado.')) handleStatusUpdate(group, 'CANCELADO'); }}
+                      className={`min-h-[40px] px-3 py-2 bg-white border border-slate-200 hover:border-red-200 hover:bg-red-50 text-slate-600 hover:text-red-700 rounded-lg text-xs font-medium transition-colors ${isProcessing ? 'opacity-50 cursor-not-allowed' : ''}`}
+                    >
+                      Cancelar
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
 
       {totalPages > 1 && (
-        <div className="flex justify-between items-center bg-white p-4 rounded-2xl shadow-sm border border-gray-100">
-          <p className="text-xs text-gray-500 font-medium">
-            Mostrando <span className="font-bold text-gray-900">{(currentPage - 1) * itemsPerPage + 1}</span> a <span className="font-bold text-gray-900">{Math.min(currentPage * itemsPerPage, displayGroups.length)}</span> de <span className="font-bold text-gray-900">{displayGroups.length}</span> pedidos
+        <div className="flex flex-col sm:flex-row gap-3 justify-between items-center bg-white px-4 py-3 rounded-xl border border-slate-200">
+          <p className="text-xs text-slate-500 tabular-nums">
+            Mostrando <span className="font-semibold text-slate-900">{(currentPage - 1) * itemsPerPage + 1}</span> a <span className="font-semibold text-slate-900">{Math.min(currentPage * itemsPerPage, displayGroups.length)}</span> de <span className="font-semibold text-slate-900">{displayGroups.length}</span> pedidos
           </p>
-          <div className="flex items-center gap-2">
-             <button
-                onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
-                disabled={currentPage === 1}
-                className="p-2 bg-gray-50 text-gray-500 rounded-xl hover:bg-gray-100 hover:text-gray-800 disabled:opacity-50 transition-colors"
-             >
-                <ChevronLeft size={18} />
-             </button>
-             
-             <div className="flex gap-1">
-               {Array.from({ length: totalPages }).map((_, i) => {
-                 const page = i + 1;
-                 const distance = Math.abs(page - currentPage);
-                 
-                 // Show limited pages to prevent overflow
-                 if (totalPages > 7) {
-                   if (page !== 1 && page !== totalPages && distance > 1) {
-                     if (distance === 2) return <span key={page} className="px-2 text-gray-400">...</span>;
-                     return null;
-                   }
-                 }
+          <div className="flex items-center gap-1.5">
+            <button
+              onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
+              disabled={currentPage === 1}
+              className="w-9 h-9 flex items-center justify-center bg-white border border-slate-200 text-slate-600 rounded-lg hover:bg-slate-50 disabled:opacity-40 transition-colors"
+            >
+              <ChevronLeft size={16} />
+            </button>
 
-                 return (
-                   <button
-                      key={page}
-                      onClick={() => setCurrentPage(page)}
-                      className={`w-8 h-8 rounded-xl font-bold text-xs flex items-center justify-center transition-colors ${
-                        currentPage === page 
-                          ? 'bg-primary text-white shadow-md' 
-                          : 'bg-gray-50 text-gray-500 hover:bg-gray-100'
-                      }`}
-                   >
-                     {page}
-                   </button>
-                 );
-               })}
-             </div>
+            <div className="flex gap-1">
+              {Array.from({ length: totalPages }).map((_, i) => {
+                const page = i + 1;
+                const distance = Math.abs(page - currentPage);
 
-             <button
-                onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
-                disabled={currentPage === totalPages}
-                className="p-2 bg-gray-50 text-gray-500 rounded-xl hover:bg-gray-100 hover:text-gray-800 disabled:opacity-50 transition-colors"
-             >
-                <ChevronRight size={18} />
-             </button>
+                if (totalPages > 7) {
+                  if (page !== 1 && page !== totalPages && distance > 1) {
+                    if (distance === 2) return <span key={page} className="px-1.5 text-slate-400 text-xs">...</span>;
+                    return null;
+                  }
+                }
+
+                return (
+                  <button
+                    key={page}
+                    onClick={() => setCurrentPage(page)}
+                    className={`w-9 h-9 rounded-lg font-medium text-xs flex items-center justify-center transition-colors tabular-nums ${
+                      currentPage === page
+                        ? 'bg-slate-900 text-white'
+                        : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
+                    }`}
+                  >
+                    {page}
+                  </button>
+                );
+              })}
+            </div>
+
+            <button
+              onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
+              disabled={currentPage === totalPages}
+              className="w-9 h-9 flex items-center justify-center bg-white border border-slate-200 text-slate-600 rounded-lg hover:bg-slate-50 disabled:opacity-40 transition-colors"
+            >
+              <ChevronRight size={16} />
+            </button>
           </div>
         </div>
       )}

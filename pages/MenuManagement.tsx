@@ -615,119 +615,137 @@ const MenuManagement: React.FC<Props> = ({ products, saveProduct, deleteProduct,
   ];
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col md:flex-row gap-4 items-start justify-between">
+    <div className="space-y-5 text-slate-900">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900">Cardápio</h1>
+          <p className="text-slate-500 text-sm mt-0.5">Gerencie produtos, categorias e importação de notas fiscais.</p>
+        </div>
+        <button
+          onClick={() => {
+            if (ecosystemUsage && settings?.maxProducts && ecosystemUsage.productsCount >= settings.maxProducts) {
+              alert("Limite máximo de produtos atingido. Entre em contato com seu consultor para fazer um upgrade do seu plano.");
+              return;
+            }
+            setEditingProduct({ category: allCategories[0] || '', description: '', featuredDay: -1, isActive: true, showInMenu: true, isByWeight: false, complements: [] });
+            setProductTab('INFO');
+            setShowProductModal(true);
+          }}
+          className="min-h-[42px] px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white font-medium text-sm rounded-lg inline-flex items-center justify-center gap-2 transition-colors shrink-0"
+        >
+          <Plus size={16} /> Novo produto
+        </button>
+      </div>
+
+      <div className="flex flex-col md:flex-row gap-3 items-stretch md:items-center justify-between">
         <div className="relative w-full md:w-96">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={18} />
-          <input 
-            type="text" 
-            placeholder="Buscar produtos..." 
+          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" size={17} />
+          <input
+            type="text"
+            placeholder="Buscar produtos..."
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
-            className="w-full pl-10 pr-4 py-3 bg-white border border-gray-100 rounded-xl outline-none focus:ring-2 focus:ring-orange-500 shadow-sm"
+            className="w-full min-h-[44px] pl-10 pr-4 py-2.5 bg-white border border-slate-200 rounded-xl text-sm outline-none focus:ring-2 focus:ring-slate-900/10 focus:border-slate-400 transition-colors"
           />
         </div>
-        <div className="flex gap-2 w-full md:w-auto overflow-x-auto pb-2 md:pb-0">
-            <button 
-                onClick={() => setShowCategoryModal(true)}
-                className="px-4 py-3 bg-white border border-gray-200 text-gray-600 font-bold rounded-xl flex items-center justify-center gap-2 hover:bg-gray-50 transition-colors shadow-sm whitespace-nowrap"
-            >
-                <ListTree size={18} /> Categorias
-            </button>
-            <button 
-                onClick={() => {
-                  setParsedNfeItems([]);
-                  setXmlText('');
-                  setShowXmlImportModal(true);
-                }}
-                className="px-4 py-3 bg-indigo-600 text-white font-bold rounded-xl flex items-center justify-center gap-2 hover:bg-indigo-700 transition-colors shadow-md whitespace-nowrap"
-            >
-                <FileText size={18} /> Importar Nota (XML)
-            </button>
-            <button 
-                onClick={() => { 
-                  if (ecosystemUsage && settings?.maxProducts && ecosystemUsage.productsCount >= settings.maxProducts) {
-                      alert("Limite máximo de produtos atingido. Entre em contato com seu consultor para fazer um upgrade do seu plano.");
-                      return;
-                  }
-                  setEditingProduct({ category: allCategories[0] || '', description: '', featuredDay: -1, isActive: true, showInMenu: true, isByWeight: false, complements: [] }); setProductTab('INFO'); setShowProductModal(true); 
-                }}
-                className="px-4 py-3 bg-[#f68c3e] text-white font-bold rounded-xl flex items-center justify-center gap-2 hover:bg-orange-600 transition-colors shadow-md whitespace-nowrap"
-            >
-                <Plus size={18} /> Novo Produto
-            </button>
+        <div className="flex gap-2 w-full md:w-auto overflow-x-auto no-scrollbar">
+          <button
+            onClick={() => setShowCategoryModal(true)}
+            className="min-h-[42px] px-3.5 py-2 bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 font-medium text-sm rounded-lg flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
+          >
+            <ListTree size={16} /> Categorias
+          </button>
+          <button
+            onClick={() => {
+              setParsedNfeItems([]);
+              setXmlText('');
+              setShowXmlImportModal(true);
+            }}
+            className="min-h-[42px] px-3.5 py-2 bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 font-medium text-sm rounded-lg flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
+          >
+            <FileText size={16} /> Importar XML
+          </button>
         </div>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6 overflow-y-auto custom-scrollbar max-h-[calc(100vh-200px)] p-2 -m-2">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 pb-6">
         {filtered.slice(0, visibleCount).map(product => (
-          <div key={product.id} className={`bg-white rounded-2xl overflow-hidden shadow-sm border border-gray-100 group relative ${!product.isActive ? 'opacity-50 grayscale' : ''}`}>
-            <div className="absolute top-2 right-2 flex gap-1 opacity-100 md:opacity-0 md:group-hover:opacity-100 transition-opacity z-10">
-              <button onClick={() => { setEditingProduct({ ...product, comboItems: getComboItems(product.comboItems) }); setProductTab('INFO'); setShowProductModal(true); }} className="p-2 bg-white rounded-lg shadow text-blue-500 hover:bg-blue-50">
-                <Edit2 size={16} />
+          <div
+            key={product.id}
+            className={`bg-white rounded-xl overflow-hidden border border-slate-200 hover:border-slate-300 transition-colors group relative flex flex-col ${!product.isActive ? 'opacity-60' : ''}`}
+          >
+            <div className="absolute top-2.5 right-2.5 flex gap-1 opacity-100 md:opacity-0 md:group-hover:opacity-100 transition-opacity z-10">
+              <button
+                onClick={() => { setEditingProduct({ ...product, comboItems: getComboItems(product.comboItems) }); setProductTab('INFO'); setShowProductModal(true); }}
+                aria-label="Editar produto"
+                className="w-9 h-9 flex items-center justify-center bg-white/95 border border-slate-200 rounded-lg text-slate-700 hover:bg-slate-50 shadow-sm"
+              >
+                <Edit2 size={15} />
               </button>
-              <button onClick={() => handleDelete(product.id)} className="p-2 bg-white rounded-lg shadow text-red-500 hover:bg-red-50">
-                <Trash2 size={16} />
+              <button
+                onClick={() => handleDelete(product.id)}
+                aria-label="Excluir produto"
+                className="w-9 h-9 flex items-center justify-center bg-white/95 border border-slate-200 rounded-lg text-red-600 hover:bg-red-50 shadow-sm"
+              >
+                <Trash2 size={15} />
               </button>
-            </div>
-            
-            <div className="absolute top-2 left-2 flex flex-col gap-1 z-10">
-                {!product.isActive && (
-                    <span className="bg-red-600 text-white text-[8px] font-black px-2 py-1 rounded shadow-lg uppercase">Indisponível</span>
-                )}
-                {product.showInMenu === false && (
-                    <span className="bg-gray-600 text-white text-[8px] font-black px-2 py-1 rounded shadow-lg uppercase">Oculto no Cardápio</span>
-                )}
-                {product.isByWeight && (
-                    <span className="bg-blue-600 text-white text-[8px] font-black px-2 py-1 rounded shadow-lg flex items-center gap-1 uppercase">
-                        <Weight size={10} /> Balança (KG)
-                    </span>
-                )}
-                {product.isCombo && (
-                    <span className="bg-amber-500 text-white text-[8px] font-black px-2 py-1 rounded shadow-lg flex items-center gap-1 uppercase">
-                        <Layers size={10} /> Combo ({getComboItems(product.comboItems).length} itens)
-                    </span>
-                )}
-                {((product.minOrderQuantity || product.units || 0) > 1) && (
-                    <span className="bg-indigo-600 text-white text-[8px] font-black px-2 py-1 rounded shadow-lg flex items-center gap-1 uppercase">
-                        Mín. {product.minOrderQuantity || product.units} un.
-                    </span>
-                )}
             </div>
 
-            <div className="relative w-full h-40 overflow-hidden bg-slate-50">
-              <img 
-                src={product.imageUrl || undefined} 
-                className={`w-full h-full object-cover transition-opacity duration-300 absolute inset-0 ${product.imageUrl2 ? 'group-hover:opacity-0' : ''}`} 
-                alt={product.name} 
-                loading="lazy" 
+            <div className="relative w-full h-40 overflow-hidden bg-slate-100 border-b border-slate-100">
+              <img
+                src={product.imageUrl || undefined}
+                className={`w-full h-full object-cover transition-opacity duration-300 absolute inset-0 ${product.imageUrl2 ? 'group-hover:opacity-0' : ''}`}
+                alt={product.name}
+                loading="lazy"
               />
               {product.imageUrl2 && (
-                <img 
-                  src={product.imageUrl2} 
-                  className="absolute inset-0 w-full h-full object-cover opacity-0 group-hover:opacity-100 transition-opacity duration-300" 
-                  alt={`${product.name} - Secundária`} 
-                  loading="lazy" 
+                <img
+                  src={product.imageUrl2}
+                  className="absolute inset-0 w-full h-full object-cover opacity-0 group-hover:opacity-100 transition-opacity duration-300"
+                  alt={`${product.name} - Secundária`}
+                  loading="lazy"
                 />
               )}
+              {!product.isActive && (
+                <div className="absolute bottom-2 left-2 bg-slate-900/85 text-white text-xs font-medium px-2 py-0.5 rounded-md">
+                  Indisponível
+                </div>
+              )}
             </div>
-            <div className="p-4">
-              <div className="flex justify-between items-start">
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-orange-600 bg-orange-50 px-2 py-1 rounded">
-                    {product.category}
-                  </span>
-                  {((product.featuredDay !== null && product.featuredDay !== undefined && product.featuredDay !== -1) || (product.featuredDays && product.featuredDays.length > 0)) && <Star size={14} className="text-yellow-500 fill-current" />}
+
+            <div className="p-4 flex-1 flex flex-col">
+              <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
+                <span className="truncate">{product.category}</span>
+                {((product.featuredDay !== null && product.featuredDay !== undefined && product.featuredDay !== -1) || (product.featuredDays && product.featuredDays.length > 0)) && (
+                  <Star size={13} className="text-amber-500 fill-current shrink-0" />
+                )}
               </div>
-              <h3 className="font-bold text-sm text-gray-800 mt-2">{product.name}</h3>
-              <p className="text-xs text-gray-400 line-clamp-1 mb-1">{product.description}</p>
-              <p className="text-sm font-bold text-[#3d251e]">R$ {product.price.toFixed(2)} {product.isByWeight ? '/ KG' : ''}</p>
+              <h3 className="font-semibold text-sm text-slate-900 mt-1 leading-snug line-clamp-1">{product.name}</h3>
+              {product.description && (
+                <p className="text-xs text-slate-500 line-clamp-1 mt-0.5">{product.description}</p>
+              )}
+
+              {(product.showInMenu === false || product.isByWeight || product.isCombo || ((product.minOrderQuantity || product.units || 0) > 1)) && (
+                <p className="text-xs text-slate-500 mt-2">
+                  {[
+                    product.showInMenu === false ? 'Oculto' : null,
+                    product.isByWeight ? 'Balança (KG)' : null,
+                    product.isCombo ? `Combo (${getComboItems(product.comboItems).length} itens)` : null,
+                    ((product.minOrderQuantity || product.units || 0) > 1) ? `Mín. ${product.minOrderQuantity || product.units} un.` : null
+                  ].filter(Boolean).join(' · ')}
+                </p>
+              )}
+
+              <p className="text-sm font-bold text-slate-900 tabular-nums mt-auto pt-3">
+                R$ {product.price.toFixed(2)}{product.isByWeight ? ' / kg' : ''}
+              </p>
             </div>
           </div>
         ))}
 
         {filtered.length > visibleCount && (
           <div ref={loadMoreRef} className="col-span-full h-20 flex items-center justify-center">
-            <Loader2 className="animate-spin text-orange-500" size={32} />
+            <Loader2 className="animate-spin text-slate-400" size={28} />
           </div>
         )}
       </div>

@@ -466,102 +466,100 @@ const StoreSettingsPage: React.FC<Props> = ({ settings, products, onSave, storeI
   const filteredCashbackProducts = products.filter(p => p.name.toLowerCase().includes(cashbackProductSearch.toLowerCase()));
 
   return (
-    <div className="max-w-4xl mx-auto space-y-8 pb-12 text-zinc-900">
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+    <div className="max-w-5xl mx-auto space-y-6 pb-12 text-slate-900">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h1 className="text-3xl font-brand font-bold text-gray-800">Identidade & Configurações</h1>
-          <p className="text-gray-500">Personalize as cores, logo e canais de contato.</p>
+          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900">Ajustes da Loja</h1>
+          <p className="text-slate-500 text-sm mt-0.5">Identidade visual, horários, canais de venda, pagamentos e impressão.</p>
         </div>
-        <div className="flex gap-3">
-          <button 
-            onClick={handleSave}
-            disabled={isSaving}
-            className="bg-primary text-white px-8 py-4 rounded-2xl font-bold flex items-center justify-center gap-2 hover:opacity-90 transition-all shadow-xl active:scale-95 disabled:opacity-50 min-w-[180px]"
-          >
-            {isSaving ? <Loader2 className="animate-spin" size={20} /> : <Save size={20} />}
-            {isSaving ? "Salvando..." : "Salvar Agora"}
-          </button>
-        </div>
+        <button
+          onClick={handleSave}
+          disabled={isSaving}
+          className="min-h-[44px] bg-slate-900 hover:bg-slate-800 text-white px-5 py-2.5 rounded-lg font-medium text-sm inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-50 shrink-0"
+        >
+          {isSaving ? <Loader2 className="animate-spin" size={17} /> : <Save size={17} />}
+          {isSaving ? "Salvando..." : "Salvar alterações"}
+        </button>
       </div>
 
       {showSuccess && (
-        <div className="bg-green-50 border border-green-200 text-green-700 p-4 rounded-2xl flex items-center gap-3 animate-slide-up">
-          <CheckCircle2 size={20} />
-          Alterações aplicadas com sucesso!
+        <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 px-4 py-3 rounded-xl flex items-center gap-2.5 text-sm font-medium">
+          <CheckCircle2 size={18} className="text-emerald-600 shrink-0" />
+          <span>Alterações salvas com sucesso.</span>
         </div>
       )}
 
       {/* Abas de Navegação */}
-      <div className="flex border-b border-gray-200 overflow-x-auto no-scrollbar gap-2 mb-6">
+      <div className="flex border-b border-slate-200 overflow-x-auto no-scrollbar gap-1">
         <button
           type="button"
           onClick={() => setActiveTab('geral')}
-          className={`flex items-center gap-2 px-5 py-3.5 border-b-2 font-bold text-sm transition-all whitespace-nowrap ${
+          className={`min-h-[44px] flex items-center gap-2 px-4 py-2.5 border-b-2 font-medium text-sm transition-colors whitespace-nowrap ${
             activeTab === 'geral'
-              ? 'border-primary text-primary'
-              : 'border-transparent text-gray-400 hover:text-gray-600'
+              ? 'border-slate-900 text-slate-900'
+              : 'border-transparent text-slate-500 hover:text-slate-800'
           }`}
         >
-          <Store size={18} />
-          Geral & Funcionamento
+          <Store size={16} />
+          Geral
         </button>
         <button
           type="button"
           onClick={() => setActiveTab('canais_pagamentos')}
-          className={`flex items-center gap-2 px-5 py-3.5 border-b-2 font-bold text-sm transition-all whitespace-nowrap ${
+          className={`min-h-[44px] flex items-center gap-2 px-4 py-2.5 border-b-2 font-medium text-sm transition-colors whitespace-nowrap ${
             activeTab === 'canais_pagamentos'
-              ? 'border-primary text-primary'
-              : 'border-transparent text-gray-400 hover:text-gray-600'
+              ? 'border-slate-900 text-slate-900'
+              : 'border-transparent text-slate-500 hover:text-slate-800'
           }`}
         >
-          <CreditCard size={18} />
-          Canais & Pagamentos
+          <CreditCard size={16} />
+          Canais e pagamentos
         </button>
         <button
           type="button"
           onClick={() => setActiveTab('regras')}
-          className={`flex items-center gap-2 px-5 py-3.5 border-b-2 font-bold text-sm transition-all whitespace-nowrap ${
+          className={`min-h-[44px] flex items-center gap-2 px-4 py-2.5 border-b-2 font-medium text-sm transition-colors whitespace-nowrap ${
             activeTab === 'regras'
-              ? 'border-primary text-primary'
-              : 'border-transparent text-gray-400 hover:text-gray-600'
+              ? 'border-slate-900 text-slate-900'
+              : 'border-transparent text-slate-500 hover:text-slate-800'
           }`}
         >
-          <Ticket size={18} />
-          Regras & Promoções
+          <Ticket size={16} />
+          Regras e promoções
         </button>
         <button
           type="button"
           onClick={() => setActiveTab('visual')}
-          className={`flex items-center gap-2 px-5 py-3.5 border-b-2 font-bold text-sm transition-all whitespace-nowrap ${
+          className={`min-h-[44px] flex items-center gap-2 px-4 py-2.5 border-b-2 font-medium text-sm transition-colors whitespace-nowrap ${
             activeTab === 'visual'
-              ? 'border-primary text-primary'
-              : 'border-transparent text-gray-400 hover:text-gray-600'
+              ? 'border-slate-900 text-slate-900'
+              : 'border-transparent text-slate-500 hover:text-slate-800'
           }`}
         >
-          <Palette size={18} />
-          Identidade & Impressão
+          <Palette size={16} />
+          Visual e impressão
         </button>
         <button
           type="button"
           onClick={() => setActiveTab('dados')}
-          className={`flex items-center gap-2 px-5 py-3.5 border-b-2 font-bold text-sm transition-all whitespace-nowrap ${
+          className={`min-h-[44px] flex items-center gap-2 px-4 py-2.5 border-b-2 font-medium text-sm transition-colors whitespace-nowrap ${
             activeTab === 'dados'
-              ? 'border-primary text-primary'
-              : 'border-transparent text-gray-400 hover:text-gray-600'
+              ? 'border-slate-900 text-slate-900'
+              : 'border-transparent text-slate-500 hover:text-slate-800'
           }`}
         >
-          <Database size={18} />
-          Segurança & Backups
+          <Database size={16} />
+          Segurança e backups
         </button>
       </div>
 
       <div className="space-y-6">
         {/* ABA 1: GERAL & FUNCIONAMENTO */}
         {activeTab === 'geral' && (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-start">
-          <section className="bg-white p-6 rounded-[2rem] shadow-sm border border-gray-100">
-            <h2 className="text-sm font-bold uppercase tracking-widest text-gray-400 mb-6 flex items-center gap-2">
-              <MapPin size={18} /> Contato & Localização
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-5 items-start">
+          <section className="bg-white p-5 sm:p-6 rounded-xl border border-slate-200">
+            <h2 className="text-xs font-semibold text-slate-500 mb-5 flex items-center gap-2">
+              <MapPin size={15} /> Contato e localização
             </h2>
             <div className="space-y-4">
               <div className="space-y-1">

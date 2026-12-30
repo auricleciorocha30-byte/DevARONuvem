@@ -533,146 +533,164 @@ export default function DeliveryPanel({ storeId, user, settings, orders, storeSl
             : myDeliveries;
 
   return (
-    <div className="min-h-screen bg-gray-100 font-sans text-gray-900 pb-20">
-      <header className="bg-blue-900 text-white p-4 shadow-lg sticky top-0 z-10">
-        <div className="max-w-5xl mx-auto flex justify-between items-center">
-          <div className="flex items-center gap-3">
-            <div className="p-2 bg-white/10 rounded-xl">
-              <Truck size={24} />
+    <div className="min-h-screen bg-slate-50 text-slate-900 pb-20">
+      <header className="bg-slate-900 text-white sticky top-0 z-10 border-b border-slate-800">
+        <div className="max-w-5xl mx-auto px-4 py-3 flex justify-between items-center gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 bg-white/10 rounded-lg flex items-center justify-center shrink-0">
+              <Truck size={18} />
             </div>
-            <div>
-              <h1 className="font-bold text-lg leading-tight">Painel de Entregas</h1>
-              <p className="text-xs text-blue-200">Olá, {user.name} ({user.role})</p>
-              <p className="text-[10px] text-blue-300 font-bold tracking-wider uppercase mt-0.5">{settings.storeName} {storeSlug ? `(${storeSlug})` : ''}</p>
+            <div className="min-w-0">
+              <h1 className="font-semibold text-sm sm:text-base leading-tight truncate">Entregas</h1>
+              <p className="text-xs text-slate-300 truncate">
+                {user.name} · {settings.storeName}{storeSlug ? ` (${storeSlug})` : ''}
+              </p>
             </div>
           </div>
-          <div className="flex items-center gap-4">
+          <div className="flex items-center gap-3 shrink-0">
             <div className="hidden md:flex flex-col items-end">
-                <span className="text-[10px] text-blue-200 uppercase font-bold tracking-wider">Entregas na Semana</span>
-                <span className="text-xl font-black">{weeklyCount}</span>
+              <span className="text-xs text-slate-400 leading-none">Na semana</span>
+              <span className="text-base font-bold tabular-nums leading-tight mt-0.5">{weeklyCount}</span>
             </div>
-            <div className="flex gap-2">
+            <div className="flex items-center gap-1">
               <InstallPrompt appType="entregador" />
-              <button onClick={() => { setLoading(true); fetchActiveDeliveries(); fetchWeeklyCount(); }} className="p-2 hover:bg-white/10 rounded-full transition-colors">
-                <RefreshCw size={20} />
+              <button
+                onClick={() => { setLoading(true); fetchActiveDeliveries(); fetchWeeklyCount(); }}
+                aria-label="Atualizar entregas"
+                className="w-10 h-10 flex items-center justify-center hover:bg-white/10 rounded-lg transition-colors"
+              >
+                <RefreshCw size={18} />
               </button>
-              <button onClick={handleLogoutWithGps} className="p-2 hover:bg-red-500/20 rounded-full transition-colors text-red-200 hover:text-red-100" title="Sair">
-                <LogOut size={20} />
+              <button
+                onClick={handleLogoutWithGps}
+                aria-label="Sair"
+                title="Sair"
+                className="w-10 h-10 flex items-center justify-center hover:bg-red-500/20 rounded-lg transition-colors text-slate-300 hover:text-red-200"
+              >
+                <LogOut size={18} />
               </button>
             </div>
           </div>
         </div>
-        <div className="max-w-5xl mx-auto mt-2 flex flex-wrap items-center justify-between gap-2 bg-blue-800/50 p-2 rounded-lg">
-            <div className="flex items-center gap-2 md:hidden">
-              <span className="text-xs text-blue-200 uppercase font-bold tracking-wider">Semana:</span>
-              <span className="text-base font-black">{weeklyCount}</span>
+
+        {/* Status Bar (GPS / Visão Gerência) */}
+        <div className="bg-slate-800/80 border-t border-white/10">
+          <div className="max-w-5xl mx-auto px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-1.5 md:hidden text-slate-300">
+              <span>Semana:</span>
+              <span className="font-bold text-white tabular-nums">{weeklyCount}</span>
             </div>
             {isGpsMandatory ? (
               <div className="ml-auto md:ml-0 flex flex-wrap items-center gap-2">
                 <div
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold ${
+                  className={`inline-flex items-center gap-1.5 font-medium ${
                     gpsGateState === 'active'
-                      ? 'bg-emerald-500 text-white shadow-sm'
+                      ? 'text-emerald-300'
                       : gpsGateState === 'requesting'
-                        ? 'bg-amber-500/90 text-white'
-                        : 'bg-red-500 text-white'
+                        ? 'text-amber-300'
+                        : 'text-red-300'
                   }`}
                   title="O compartilhamento de GPS é obrigatório para entregadores (envio econômico a cada 45s se houver deslocamento de 40m)"
                 >
                   <MapPin size={14} className={gpsGateState === 'active' || gpsGateState === 'requesting' ? 'animate-pulse' : ''} />
                   {gpsGateState === 'active'
-                    ? 'GPS Obrigatório Ativo'
+                    ? 'GPS obrigatório ativo'
                     : gpsGateState === 'requesting'
                       ? 'Ativando GPS...'
-                      : 'GPS Obrigatório'}
+                      : 'GPS obrigatório'}
                 </div>
                 {gpsGateState === 'active' && gpsLastSentAt && (
-                  <span className="text-[10px] text-emerald-200 font-medium">
-                    Enviado às {new Date(gpsLastSentAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}
+                  <span className="text-slate-400 tabular-nums">
+                    · Enviado às {new Date(gpsLastSentAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}
                   </span>
                 )}
                 {gpsErrorMsg && (
-                  <span className="text-[10px] text-amber-200 font-bold">{gpsErrorMsg}</span>
+                  <span className="text-amber-200 font-medium">{gpsErrorMsg}</span>
                 )}
               </div>
             ) : (
-              <span className="ml-auto md:ml-0 text-[10px] text-blue-200 font-bold uppercase tracking-wider">
-                Visão de Gerência
+              <span className="ml-auto md:ml-0 text-slate-300 font-medium">
+                Visão de gerência
               </span>
             )}
+          </div>
         </div>
       </header>
 
-      <div className="max-w-5xl mx-auto p-4">
-        <div className="flex bg-white rounded-xl p-1 shadow-sm mb-6 overflow-x-auto">
-            <button 
-                onClick={() => setActiveTab('mine')}
-                className={`flex-1 py-3 px-4 rounded-lg font-bold text-sm transition-all flex items-center justify-center gap-2 whitespace-nowrap ${
-                    activeTab === 'mine' 
-                    ? 'bg-blue-100 text-blue-700 shadow-sm' 
-                    : 'text-gray-500 hover:bg-gray-50'
-                }`}
+      <div className="max-w-5xl mx-auto px-4 py-5 space-y-5">
+        {/* Segmented Tabs */}
+        <div className="inline-flex w-full bg-slate-200/70 p-1 rounded-xl border border-slate-200 overflow-x-auto no-scrollbar">
+          <button
+            onClick={() => setActiveTab('mine')}
+            className={`flex-1 min-h-[42px] py-2 px-3 rounded-lg font-medium text-sm transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap ${
+              activeTab === 'mine'
+                ? 'bg-white text-slate-900 shadow-sm'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <Truck size={15} />
+            <span>Minhas</span>
+            <span className="text-xs text-slate-500 tabular-nums">({myDeliveries.length})</span>
+          </button>
+          <button
+            onClick={() => setActiveTab('available')}
+            className={`flex-1 min-h-[42px] py-2 px-3 rounded-lg font-medium text-sm transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap ${
+              activeTab === 'available'
+                ? 'bg-white text-slate-900 shadow-sm'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <Package size={15} />
+            <span>Disponíveis</span>
+            <span className="text-xs text-slate-500 tabular-nums">({availableDeliveries.length})</span>
+          </button>
+          {user.role === 'GERENTE' && (
+            <button
+              onClick={() => setActiveTab('all')}
+              className={`flex-1 min-h-[42px] py-2 px-3 rounded-lg font-medium text-sm transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap ${
+                activeTab === 'all'
+                  ? 'bg-white text-slate-900 shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
             >
-                <Truck size={16} />
-                Minhas ({myDeliveries.length})
+              <Truck size={15} />
+              <span>Todas</span>
+              <span className="text-xs text-slate-500 tabular-nums">({deliveries.length})</span>
             </button>
-            <button 
-                onClick={() => setActiveTab('available')}
-                className={`flex-1 py-3 px-4 rounded-lg font-bold text-sm transition-all flex items-center justify-center gap-2 whitespace-nowrap ${
-                    activeTab === 'available' 
-                    ? 'bg-green-100 text-green-700 shadow-sm' 
-                    : 'text-gray-500 hover:bg-gray-50'
-                }`}
-            >
-                <Package size={16} />
-                Disponíveis ({availableDeliveries.length})
-            </button>
-            {user.role === 'GERENTE' && (
-                <button 
-                    onClick={() => setActiveTab('all')}
-                    className={`flex-1 py-3 px-4 rounded-lg font-bold text-sm transition-all flex items-center justify-center gap-2 whitespace-nowrap ${
-                        activeTab === 'all' 
-                        ? 'bg-amber-100 text-amber-800 shadow-sm' 
-                        : 'text-gray-500 hover:bg-gray-50'
-                    }`}
-                >
-                    <Truck size={16} />
-                    Todas ({deliveries.length})
-                </button>
-            )}
-            <button 
-                onClick={() => setActiveTab('history')}
-                className={`flex-1 py-3 px-4 rounded-lg font-bold text-sm transition-all flex items-center justify-center gap-2 whitespace-nowrap ${
-                    activeTab === 'history' 
-                    ? 'bg-purple-100 text-purple-700 shadow-sm' 
-                    : 'text-gray-500 hover:bg-gray-50'
-                }`}
-            >
-                <Clock size={16} />
-                Histórico
-            </button>
+          )}
+          <button
+            onClick={() => setActiveTab('history')}
+            className={`flex-1 min-h-[42px] py-2 px-3 rounded-lg font-medium text-sm transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap ${
+              activeTab === 'history'
+                ? 'bg-white text-slate-900 shadow-sm'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <Clock size={15} />
+            <span>Histórico</span>
+          </button>
         </div>
 
         {loading && deliveries.length === 0 ? (
-          <div className="flex justify-center py-12">
-            <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-900"></div>
+          <div className="flex justify-center py-16">
+            <div className="animate-spin rounded-full h-7 w-7 border-2 border-slate-300 border-t-slate-900"></div>
           </div>
         ) : displayedDeliveries.length === 0 ? (
-          <div className="text-center py-20">
-            <Package size={64} className="mx-auto mb-4 text-gray-300" />
-            <p className="text-xl font-bold text-gray-400">
-                {activeTab === 'available' 
-                    ? 'Nenhuma entrega disponível' 
-                    : activeTab === 'history'
-                        ? 'Nenhuma entrega no histórico recente'
-                        : 'Você não tem entregas ativas'}
+          <div className="bg-white border border-slate-200 rounded-xl text-center py-16 px-6">
+            <Package size={40} className="mx-auto mb-3 text-slate-300" />
+            <p className="text-base font-semibold text-slate-700">
+              {activeTab === 'available'
+                ? 'Nenhuma entrega disponível'
+                : activeTab === 'history'
+                  ? 'Nenhuma entrega no histórico recente'
+                  : 'Você não tem entregas ativas'}
             </p>
             {activeTab === 'mine' && availableDeliveries.length > 0 && (
               <button
                 onClick={() => setActiveTab('available')}
-                className="mt-4 px-6 py-3 bg-green-600 text-white rounded-xl font-bold text-sm shadow-lg hover:bg-green-700 transition-all inline-flex items-center gap-2"
+                className="mt-4 min-h-[44px] px-5 py-2.5 bg-slate-900 hover:bg-slate-800 text-white rounded-lg font-medium text-sm transition-colors inline-flex items-center gap-2"
               >
-                <Package size={18} />
+                <Package size={16} />
                 Ver {availableDeliveries.length} entrega(s) disponível(is)
               </button>
             )}
@@ -680,366 +698,360 @@ export default function DeliveryPanel({ storeId, user, settings, orders, storeSl
         ) : (
           <>
             {activeTab === 'mine' && myDeliveries.filter(o => o.status === 'SAIU_PARA_ENTREGA').length > 1 && (
-                <button 
-                    onClick={startBulkRoute}
-                    className="w-full mb-4 py-4 bg-purple-600 text-white rounded-xl font-bold shadow-lg hover:bg-purple-700 active:scale-95 transition-all flex items-center justify-center gap-2"
-                >
-                    <Navigation size={20} />
-                    Iniciar Rota Múltipla ({myDeliveries.filter(o => o.status === 'SAIU_PARA_ENTREGA').length} destinos)
-                </button>
+              <button
+                onClick={startBulkRoute}
+                className="w-full min-h-[48px] py-3 px-4 bg-slate-900 hover:bg-slate-800 text-white rounded-xl font-semibold text-sm transition-colors flex items-center justify-center gap-2"
+              >
+                <Navigation size={18} />
+                Iniciar rota múltipla ({myDeliveries.filter(o => o.status === 'SAIU_PARA_ENTREGA').length} destinos)
+              </button>
             )}
+
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {displayedDeliveries.map(order => {
-              const isReady = order.status === 'ENVIADO_PARA_ENTREGA';
-              const isPreparing = order.status === 'PREPARANDO';
-              const isWaiting = order.status === 'AGUARDANDO';
-              const isDelivered = order.status === 'ENTREGUE';
-              
-              let borderColor = 'border-blue-100';
-              let headerBg = 'bg-blue-50';
-              let badgeStyle = 'bg-blue-200 text-blue-800';
+                const isReady = order.status === 'ENVIADO_PARA_ENTREGA';
+                const isPreparing = order.status === 'PREPARANDO';
+                const isWaiting = order.status === 'AGUARDANDO';
+                const isDelivered = order.status === 'ENTREGUE';
 
-              if (isReady) {
-                  borderColor = 'border-green-100';
-                  headerBg = 'bg-green-50';
-                  badgeStyle = 'bg-green-200 text-green-800';
-              } else if (isPreparing) {
-                  borderColor = 'border-orange-100';
-                  headerBg = 'bg-orange-50';
-                  badgeStyle = 'bg-orange-200 text-orange-800';
-              } else if (isWaiting) {
-                  borderColor = 'border-yellow-100';
-                  headerBg = 'bg-yellow-50';
-                  badgeStyle = 'bg-yellow-200 text-yellow-800';
-              } else if (isDelivered) {
-                  borderColor = 'border-gray-100 opacity-75';
-                  headerBg = 'bg-gray-50';
-                  badgeStyle = 'bg-gray-200 text-gray-800';
-              }
+                let statusTextColor = 'text-blue-700';
+                if (isReady) statusTextColor = 'text-emerald-700';
+                else if (isPreparing) statusTextColor = 'text-amber-700';
+                else if (isWaiting) statusTextColor = 'text-amber-700';
+                else if (isDelivered) statusTextColor = 'text-slate-500';
 
-              return (
-              <div key={order.id} className={`bg-white rounded-2xl shadow-sm border-2 overflow-hidden transition-all ${borderColor}`}>
-                <div className={`p-4 flex justify-between items-center ${headerBg}`}>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-black text-lg text-gray-700">#{order.displayId || String(order.id).slice(0,8)}</span>
-                    <span className={`text-[10px] font-bold px-2 py-1 rounded-full uppercase tracking-wider ${badgeStyle}`}>
-                      {order.status.replace(/_/g, ' ')}
-                    </span>
-                    {order.hasReturn ? (
-                        <span className={`text-[10px] font-black px-2 py-1 rounded-full uppercase tracking-wider ${order.returnStatus === 'RETORNANDO' ? 'bg-purple-100 text-purple-700 border border-purple-200' : 'bg-orange-100 text-orange-700 border border-orange-200'}`}>
-                            {order.returnStatus === 'RETORNANDO' ? 'RETORNO EM ANDAMENTO' : 'REQUER RETORNO'}
+                const statusLabel = order.status.replace(/_/g, ' ').toLowerCase();
+
+                return (
+                  <div key={order.id} className={`bg-white rounded-xl border border-slate-200 overflow-hidden flex flex-col ${isDelivered ? 'opacity-80' : ''}`}>
+                    {/* Card Header */}
+                    <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex justify-between items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
+                        <span className="font-mono font-bold text-sm text-slate-900 tabular-nums">
+                          #{order.displayId || String(order.id).slice(0, 8)}
                         </span>
-                    ) : null}
-                  </div>
-                  <div className="flex items-center gap-1 text-xs font-bold text-gray-500">
-                    <Clock size={14} />
-                    {formatDate(order.createdAt)}
-                  </div>
-                </div>
+                        <span className="text-slate-300">·</span>
+                        <span className={`font-semibold capitalize ${statusTextColor}`}>{statusLabel}</span>
+                        {order.hasReturn ? (
+                          <>
+                            <span className="text-slate-300">·</span>
+                            <span className="font-semibold text-purple-700">
+                              {order.returnStatus === 'RETORNANDO' ? 'Retornando' : 'Requer retorno'}
+                            </span>
+                          </>
+                        ) : null}
+                      </div>
+                      <span className="text-xs text-slate-500 tabular-nums shrink-0">{formatDate(order.createdAt)}</span>
+                    </div>
 
-                {activeTab === 'all' && order.deliveryDriverId && (
-                    <div className="px-4 py-2 bg-yellow-50 border-b border-yellow-100 flex items-center gap-2">
-                        <Truck size={14} className="text-yellow-600" />
-                        <span className="text-xs font-bold text-yellow-800">
-                            Entregador: {couriers.find(c => c.id === order.deliveryDriverId)?.name || 'Desconhecido'}
+                    {activeTab === 'all' && order.deliveryDriverId && (
+                      <div className="px-4 py-2 bg-amber-50/60 border-b border-amber-100 flex items-center gap-2 text-xs text-amber-900">
+                        <Truck size={14} className="text-amber-600 shrink-0" />
+                        <span>
+                          Entregador: <strong>{couriers.find(c => c.id === order.deliveryDriverId)?.name || 'Desconhecido'}</strong>
                         </span>
-                    </div>
-                )}
-
-                <div className="p-6 space-y-4">
-                  <div className="flex items-start gap-3">
-                    <MapPin className="text-gray-400 mt-1 shrink-0" size={18} />
-                    <div>
-                      <p className="text-[10px] uppercase font-bold text-gray-400">Entregar em:</p>
-                      <p className="font-bold text-gray-800 text-sm">{order.deliveryAddress || 'Endereço não informado'}</p>
-                      {order.referencePoint && (
-                          <p className="text-xs text-blue-600 font-bold mt-1">Ref: {order.referencePoint}</p>
-                      )}
-                      <p className="text-xs text-gray-500 mt-1">{order.customerName}</p>
-                    </div>
-                  </div>
-
-                  {order.originAddress && (
-                      <div className="flex items-start gap-3 pt-2 border-t border-gray-50">
-                          <Navigation className="text-gray-400 mt-1 shrink-0" size={18} />
-                          <div>
-                              <p className="text-[10px] uppercase font-bold text-gray-400">Retirar em:</p>
-                              <p className="font-bold text-gray-800 text-sm">{order.originAddress}</p>
-                          </div>
                       </div>
-                  )}
-                  
-                  {order.customerPhone && (
-                    <div className="flex items-center gap-3">
-                      <Phone className="text-gray-400 shrink-0" size={18} />
-                      <div className="flex items-center gap-2">
-                          <a href={`tel:${order.customerPhone}`} className="text-sm font-bold text-blue-600 hover:underline">
-                            {order.customerPhone}
-                          </a>
-                          <a 
-                              href={`https://wa.me/${order.customerPhone.replace(/\D/g, '')}`} 
-                              target="_blank" 
-                              rel="noopener noreferrer"
-                              className="text-green-500 hover:text-green-600"
-                              title="Abrir WhatsApp"
-                              onClick={e => e.stopPropagation()}
-                          >
-                              <MessageCircle size={16} />
-                          </a>
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="pt-4 border-t border-gray-100 flex justify-between items-start flex-col gap-4">
-                    
-                    <div className="flex justify-between w-full items-center">
-                        <div className="flex flex-col">
-                            <span className="text-[10px] text-gray-500 font-bold uppercase tracking-wider mb-1">Taxa de Entrega</span>
-                            <div className="flex items-center gap-2">
-                                <span className="text-3xl font-black text-blue-600 leading-none">
-                                    {Number(order.deliveryFee) > 0 ? formatCurrency(Number(order.deliveryFee)) : 'GRÁTIS'}
-                                </span>
-                                {(settings.waitstaffCommissions?.[user.id] || 0) > 0 && (
-                                    <span className="bg-green-100 text-green-700 text-[10px] font-black px-2 py-1 rounded-lg border border-green-200">
-                                        Sua Comissão: {formatCurrency(settings.waitstaffCommissions?.[user.id] || 0)}
-                                    </span>
-                                )}
-                            </div>
-                        </div>
-                        <div className="flex flex-col items-end text-right">
-                            <span className="text-[10px] text-gray-500 font-bold uppercase tracking-wider mb-1">Total do Pedido</span>
-                            <span className="text-xl font-black text-gray-900 leading-none">{formatCurrency(order.total)}</span>
-                        </div>
-                    </div>
-
-                    <div className="flex flex-col w-full bg-gray-50 p-3 rounded-xl border border-gray-100">
-                        <span className="text-[10px] text-gray-500 font-bold uppercase mb-2">O que cobrar do cliente</span>
-                        <div className="flex flex-col gap-2">
-                            {(() => {
-                                let payments: { method: string, amount: number }[] = [];
-                                if (order.paymentDetails) {
-                                    try {
-                                        payments = JSON.parse(order.paymentDetails);
-                                    } catch (e) {
-                                        payments = [{ method: order.paymentMethod || 'A_PAGAR', amount: order.total }];
-                                    }
-                                } else {
-                                    payments = [{ method: order.paymentMethod || 'A_PAGAR', amount: order.total }];
-                                }
-                                
-                                return payments.map((p, idx) => {
-                                    const isCashback = p.method === 'CASHBACK';
-                                    const colorClass = isCashback ? 'text-purple-600 bg-purple-100' : p.method === 'ONLINE' ? 'text-green-700 bg-green-100 border border-green-200' : 'text-red-700 bg-red-100 border border-red-200';
-                                    
-                                    let methodLabel = p.method;
-                                    if (p.method === 'A_PAGAR') methodLabel = 'Cobrar na Entrega';
-                                    if (p.method === 'CARTAO') methodLabel = 'Cobrar (Cartão)';
-                                    if (p.method === 'DINHEIRO') methodLabel = 'Cobrar (Dinheiro)';
-                                    if (p.method === 'ONLINE') methodLabel = 'Já Pago (Online)';
-                                    
-                                    const label = isCashback ? 'Cashback' : methodLabel;
-                                    
-                                    return (
-                                        <div key={idx} className="flex flex-col items-start w-full">
-                                            <div className="flex justify-between items-center w-full">
-                                                <span className={`font-black uppercase text-sm md:text-base px-3 py-1 rounded shadow-sm ${colorClass}`}>
-                                                    {label}
-                                                </span>
-                                                <span className={`font-black text-lg ${p.method === 'ONLINE' ? 'text-green-600' : 'text-red-600'}`}>
-                                                    {formatCurrency(p.amount || 0)}
-                                                </span>
-                                            </div>
-                                            {p.method === 'DINHEIRO' && order.changeFor && order.changeFor > 0 && (
-                                                <span className="text-[11px] font-black text-orange-700 uppercase bg-orange-100 border border-orange-200 shadow-sm px-2 py-1 rounded mt-2 inline-block">
-                                                    Levar troco para: {formatCurrency(order.changeFor)} (Devolver: {formatCurrency(order.changeFor - p.amount)})
-                                                </span>
-                                            )}
-                                        </div>
-                                    );
-                                });
-                            })()}
-                        </div>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-3 pt-2">
-                    {activeTab === 'available' ? (
-                        <button 
-                            onClick={() => acceptDelivery(order.id)}
-                            className={`col-span-2 py-3 text-white rounded-xl font-bold shadow-lg active:scale-95 transition-all flex items-center justify-center gap-2 ${isReady || order.status === 'SAIU_PARA_ENTREGA' ? 'bg-green-600 hover:bg-green-700' : 'bg-blue-600 hover:bg-blue-700'}`}
-                        >
-                            <UserCheck size={18} />
-                            {isReady || order.status === 'SAIU_PARA_ENTREGA' ? 'Aceitar Entrega' : 'Aceitar e Aguardar'}
-                        </button>
-                    ) : (
-                        <>
-                            {(isReady || isPreparing || isWaiting) ? (
-                                <>
-                                    {order.originAddress && (
-                                        <button 
-                                            onClick={() => openMap(order.originAddress || '')}
-                                            className="py-3 bg-blue-50 text-blue-600 rounded-xl font-bold hover:bg-blue-100 transition-all flex items-center justify-center gap-2"
-                                        >
-                                            <Navigation size={18} />
-                                            Rota Origem
-                                        </button>
-                                    )}
-                                    <button 
-                                        onClick={() => updateStatus(order.id, 'CHEGUEI_NA_ORIGEM')}
-                                        className={`${order.originAddress ? 'col-span-1' : 'col-span-2'} py-3 bg-orange-500 text-white rounded-xl font-bold shadow-lg hover:bg-orange-600 active:scale-95 transition-all flex items-center justify-center gap-2`}
-                                    >
-                                        <MapPin size={18} />
-                                        Cheguei na Origem
-                                    </button>
-                                </>
-                            ) : order.status === 'CHEGUEI_NA_ORIGEM' ? (
-                                <button 
-                                    onClick={() => updateStatus(order.id, 'SAIU_PARA_ENTREGA')}
-                                    className="col-span-2 py-3 bg-green-600 text-white rounded-xl font-bold shadow-lg hover:bg-green-700 active:scale-95 transition-all flex items-center justify-center gap-2"
-                                >
-                                    <Truck size={18} />
-                                    Iniciar Entrega
-                                </button>
-                            ) : order.status === 'ENTREGUE' ? (
-                                <div className="col-span-2 py-2 text-center text-gray-400 text-sm font-bold uppercase flex items-center justify-center gap-2 bg-gray-50 rounded-xl border border-gray-100">
-                                    <CheckCircle2 size={16} />
-                                    Entrega Concluída
-                                </div>
-                            ) : (
-                                <>
-                                    {order.hasReturn ? (
-                                        order.returnStatus === 'RETORNANDO' ? (
-                                            <>
-                                                <button 
-                                                onClick={() => openMap(order.originAddress || settings.address || '')}
-                                                className="py-3 bg-blue-50 text-blue-600 rounded-xl font-bold hover:bg-blue-100 transition-all flex items-center justify-center gap-2"
-                                                >
-                                                <Navigation size={18} />
-                                                Rota Origem
-                                                </button>
-                                                <button 
-                                                onClick={() => updateReturnStatus(order.id, 'RETURNED', 'ENTREGUE')}
-                                                className="py-3 bg-purple-600 text-white rounded-xl font-bold shadow-lg hover:bg-purple-700 active:scale-95 transition-all flex items-center justify-center gap-2"
-                                                >
-                                                <CheckCircle2 size={18} />
-                                                Confirmar Retorno & Finalizar
-                                                </button>
-                                            </>
-                                        ) : (
-                                            <>
-                                                <button 
-                                                onClick={() => openMap(order.deliveryAddress || '')}
-                                                className="py-3 bg-blue-50 text-blue-600 rounded-xl font-bold hover:bg-blue-100 transition-all flex items-center justify-center gap-2"
-                                                >
-                                                <Navigation size={18} />
-                                                Rota Destino
-                                                </button>
-                                                <button 
-                                                onClick={() => updateReturnStatus(order.id, 'RETORNANDO')}
-                                                className="py-3 bg-orange-600 text-white rounded-xl font-bold shadow-lg hover:bg-orange-700 active:scale-95 transition-all flex items-center justify-center gap-2"
-                                                >
-                                                <CheckCircle2 size={18} />
-                                                Entregue (Iniciar Retorno)
-                                                </button>
-                                            </>
-                                        )
-                                    ) : (
-                                        <>
-                                            <button 
-                                            onClick={() => openMap(order.deliveryAddress || '')}
-                                            className="py-3 bg-blue-50 text-blue-600 rounded-xl font-bold hover:bg-blue-100 transition-all flex items-center justify-center gap-2"
-                                            >
-                                            <Navigation size={18} />
-                                            Rota Destino
-                                            </button>
-                                            <button 
-                                            onClick={() => updateStatus(order.id, 'ENTREGUE')}
-                                            className="py-3 bg-green-600 text-white rounded-xl font-bold shadow-lg hover:bg-green-700 active:scale-95 transition-all flex items-center justify-center gap-2"
-                                            >
-                                            <CheckCircle2 size={18} />
-                                            Finalizar
-                                            </button>
-                                        </>
-                                    )}
-                                </>
-                            )}
-                            
-                            {order.status !== 'ENTREGUE' && (
-                                <button 
-                                    onClick={async () => { 
-                                        if(window.confirm('Tem certeza que deseja cancelar esta entrega? O pedido voltará para a lista de disponíveis.')) {
-                                            await supabase
-                                                .from('orders')
-                                                .eq('id', order.id)
-                                                .update({ deliveryDriverId: null, status: 'ENVIADO_PARA_ENTREGA' });
-                                        }
-                                    }}
-                                    className="col-span-2 py-2 bg-red-50 text-red-600 rounded-xl font-bold hover:bg-red-100 transition-all flex items-center justify-center gap-2 mt-2"
-                                >
-                                    Cancelar Entrega
-                                </button>
-                            )}
-                        </>
                     )}
+
+                    {/* Card Body */}
+                    <div className="p-4 sm:p-5 space-y-4 flex-1 flex flex-col">
+                      <div className="space-y-3">
+                        <div className="flex items-start gap-2.5">
+                          <MapPin className="text-slate-400 mt-0.5 shrink-0" size={17} />
+                          <div className="min-w-0">
+                            <p className="text-xs text-slate-500">Entregar em</p>
+                            <p className="font-semibold text-slate-900 text-sm leading-snug">{order.deliveryAddress || 'Endereço não informado'}</p>
+                            {order.referencePoint && (
+                              <p className="text-xs text-slate-600 mt-0.5">Ref: {order.referencePoint}</p>
+                            )}
+                            {order.customerName && (
+                              <p className="text-xs text-slate-500 mt-0.5">{order.customerName}</p>
+                            )}
+                          </div>
+                        </div>
+
+                        {order.originAddress && (
+                          <div className="flex items-start gap-2.5 pt-2.5 border-t border-slate-100">
+                            <Navigation className="text-slate-400 mt-0.5 shrink-0" size={17} />
+                            <div>
+                              <p className="text-xs text-slate-500">Retirar em</p>
+                              <p className="font-medium text-slate-800 text-sm leading-snug">{order.originAddress}</p>
+                            </div>
+                          </div>
+                        )}
+
+                        {order.customerPhone && (
+                          <div className="flex items-center gap-2.5 pt-1">
+                            <Phone className="text-slate-400 shrink-0" size={16} />
+                            <div className="flex items-center gap-3">
+                              <a href={`tel:${order.customerPhone}`} className="text-sm font-medium text-slate-800 hover:underline tabular-nums">
+                                {order.customerPhone}
+                              </a>
+                              <a
+                                href={`https://wa.me/${order.customerPhone.replace(/\D/g, '')}`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700 hover:text-emerald-800"
+                                title="Abrir WhatsApp"
+                                onClick={e => e.stopPropagation()}
+                              >
+                                <MessageCircle size={15} />
+                                WhatsApp
+                              </a>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Values & Payment */}
+                      <div className="pt-3 border-t border-slate-100 space-y-3 mt-auto">
+                        <div className="flex justify-between items-end gap-3">
+                          <div>
+                            <span className="text-xs text-slate-500 block">Taxa de entrega</span>
+                            <span className="text-xl font-bold text-slate-900 tabular-nums leading-tight">
+                              {Number(order.deliveryFee) > 0 ? formatCurrency(Number(order.deliveryFee)) : 'Grátis'}
+                            </span>
+                            {(settings.waitstaffCommissions?.[user.id] || 0) > 0 && (
+                              <span className="block text-xs text-emerald-700 font-medium tabular-nums mt-0.5">
+                                Comissão {formatCurrency(settings.waitstaffCommissions?.[user.id] || 0)}
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-right">
+                            <span className="text-xs text-slate-500 block">Total do pedido</span>
+                            <span className="text-base font-bold text-slate-900 tabular-nums leading-tight">{formatCurrency(order.total)}</span>
+                          </div>
+                        </div>
+
+                        <div className="bg-slate-50 p-3 rounded-lg border border-slate-200 space-y-2">
+                          <span className="text-xs font-medium text-slate-500 block">Cobrança</span>
+                          <div className="space-y-1.5">
+                            {(() => {
+                              let payments: { method: string; amount: number }[] = [];
+                              if (order.paymentDetails) {
+                                try {
+                                  payments = JSON.parse(order.paymentDetails);
+                                } catch (e) {
+                                  payments = [{ method: order.paymentMethod || 'A_PAGAR', amount: order.total }];
+                                }
+                              } else {
+                                payments = [{ method: order.paymentMethod || 'A_PAGAR', amount: order.total }];
+                              }
+
+                              return payments.map((p, idx) => {
+                                const isCashback = p.method === 'CASHBACK';
+                                const isOnline = p.method === 'ONLINE';
+                                let methodLabel = p.method;
+                                if (p.method === 'A_PAGAR') methodLabel = 'Cobrar na entrega';
+                                if (p.method === 'CARTAO') methodLabel = 'Cobrar no cartão';
+                                if (p.method === 'DINHEIRO') methodLabel = 'Cobrar em dinheiro';
+                                if (p.method === 'ONLINE') methodLabel = 'Pago online';
+                                const label = isCashback ? 'Cashback' : methodLabel;
+
+                                return (
+                                  <div key={idx} className="space-y-1">
+                                    <div className="flex justify-between items-center text-sm">
+                                      <span className={`font-semibold ${isOnline ? 'text-emerald-700' : isCashback ? 'text-slate-700' : 'text-red-700'}`}>
+                                        {label}
+                                      </span>
+                                      <span className={`font-bold tabular-nums ${isOnline ? 'text-emerald-700' : 'text-slate-900'}`}>
+                                        {formatCurrency(p.amount || 0)}
+                                      </span>
+                                    </div>
+                                    {p.method === 'DINHEIRO' && order.changeFor && order.changeFor > 0 && (
+                                      <p className="text-xs font-medium text-amber-800 bg-amber-50 border border-amber-200/80 px-2.5 py-1 rounded tabular-nums">
+                                        Troco p/ {formatCurrency(order.changeFor)} · Devolver {formatCurrency(order.changeFor - p.amount)}
+                                      </p>
+                                    )}
+                                  </div>
+                                );
+                              });
+                            })()}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Actions */}
+                      <div className="grid grid-cols-2 gap-2 pt-1">
+                        {activeTab === 'available' ? (
+                          <button
+                            onClick={() => acceptDelivery(order.id)}
+                            className={`col-span-2 min-h-[46px] py-2.5 text-white rounded-lg font-semibold text-sm transition-colors flex items-center justify-center gap-2 ${
+                              isReady || order.status === 'SAIU_PARA_ENTREGA'
+                                ? 'bg-emerald-600 hover:bg-emerald-700'
+                                : 'bg-slate-900 hover:bg-slate-800'
+                            }`}
+                          >
+                            <UserCheck size={17} />
+                            {isReady || order.status === 'SAIU_PARA_ENTREGA' ? 'Aceitar entrega' : 'Aceitar e aguardar'}
+                          </button>
+                        ) : (
+                          <>
+                            {(isReady || isPreparing || isWaiting) ? (
+                              <>
+                                {order.originAddress && (
+                                  <button
+                                    onClick={() => openMap(order.originAddress || '')}
+                                    className="min-h-[44px] py-2 bg-white border border-slate-200 text-slate-800 hover:bg-slate-50 rounded-lg font-medium text-xs sm:text-sm transition-colors flex items-center justify-center gap-1.5"
+                                  >
+                                    <Navigation size={15} />
+                                    Rota origem
+                                  </button>
+                                )}
+                                <button
+                                  onClick={() => updateStatus(order.id, 'CHEGUEI_NA_ORIGEM')}
+                                  className={`${order.originAddress ? 'col-span-1' : 'col-span-2'} min-h-[44px] py-2 bg-amber-500 hover:bg-amber-600 text-slate-950 rounded-lg font-semibold text-xs sm:text-sm transition-colors flex items-center justify-center gap-1.5`}
+                                >
+                                  <MapPin size={15} />
+                                  Cheguei na origem
+                                </button>
+                              </>
+                            ) : order.status === 'CHEGUEI_NA_ORIGEM' ? (
+                              <button
+                                onClick={() => updateStatus(order.id, 'SAIU_PARA_ENTREGA')}
+                                className="col-span-2 min-h-[46px] py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-semibold text-sm transition-colors flex items-center justify-center gap-2"
+                              >
+                                <Truck size={17} />
+                                Iniciar entrega
+                              </button>
+                            ) : order.status === 'ENTREGUE' ? (
+                              <div className="col-span-2 py-2.5 text-center text-slate-500 text-xs font-medium flex items-center justify-center gap-1.5 bg-slate-50 rounded-lg border border-slate-200">
+                                <CheckCircle2 size={15} className="text-emerald-600" />
+                                Entrega concluída
+                              </div>
+                            ) : (
+                              <>
+                                {order.hasReturn ? (
+                                  order.returnStatus === 'RETORNANDO' ? (
+                                    <>
+                                      <button
+                                        onClick={() => openMap(order.originAddress || settings.address || '')}
+                                        className="min-h-[44px] py-2 bg-white border border-slate-200 text-slate-800 hover:bg-slate-50 rounded-lg font-medium text-xs sm:text-sm transition-colors flex items-center justify-center gap-1.5"
+                                      >
+                                        <Navigation size={15} />
+                                        Rota origem
+                                      </button>
+                                      <button
+                                        onClick={() => updateReturnStatus(order.id, 'RETURNED', 'ENTREGUE')}
+                                        className="min-h-[44px] py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-lg font-semibold text-xs sm:text-sm transition-colors flex items-center justify-center gap-1.5"
+                                      >
+                                        <CheckCircle2 size={15} />
+                                        Confirmar retorno
+                                      </button>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <button
+                                        onClick={() => openMap(order.deliveryAddress || '')}
+                                        className="min-h-[44px] py-2 bg-white border border-slate-200 text-slate-800 hover:bg-slate-50 rounded-lg font-medium text-xs sm:text-sm transition-colors flex items-center justify-center gap-1.5"
+                                      >
+                                        <Navigation size={15} />
+                                        Rota destino
+                                      </button>
+                                      <button
+                                        onClick={() => updateReturnStatus(order.id, 'RETORNANDO')}
+                                        className="min-h-[44px] py-2 bg-amber-500 hover:bg-amber-600 text-slate-950 rounded-lg font-semibold text-xs sm:text-sm transition-colors flex items-center justify-center gap-1.5"
+                                      >
+                                        <CheckCircle2 size={15} />
+                                        Iniciar retorno
+                                      </button>
+                                    </>
+                                  )
+                                ) : (
+                                  <>
+                                    <button
+                                      onClick={() => openMap(order.deliveryAddress || '')}
+                                      className="min-h-[44px] py-2 bg-white border border-slate-200 text-slate-800 hover:bg-slate-50 rounded-lg font-medium text-xs sm:text-sm transition-colors flex items-center justify-center gap-1.5"
+                                    >
+                                      <Navigation size={15} />
+                                      Rota destino
+                                    </button>
+                                    <button
+                                      onClick={() => updateStatus(order.id, 'ENTREGUE')}
+                                      className="min-h-[44px] py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-semibold text-xs sm:text-sm transition-colors flex items-center justify-center gap-1.5"
+                                    >
+                                      <CheckCircle2 size={15} />
+                                      Finalizar
+                                    </button>
+                                  </>
+                                )}
+                              </>
+                            )}
+
+                            {order.status !== 'ENTREGUE' && (
+                              <button
+                                onClick={async () => {
+                                  if (window.confirm('Tem certeza que deseja cancelar esta entrega? O pedido voltará para a lista de disponíveis.')) {
+                                    await supabase
+                                      .from('orders')
+                                      .eq('id', order.id)
+                                      .update({ deliveryDriverId: null, status: 'ENVIADO_PARA_ENTREGA' });
+                                  }
+                                }}
+                                className="col-span-2 min-h-[40px] py-2 bg-white border border-slate-200 hover:border-red-200 hover:bg-red-50 text-slate-600 hover:text-red-700 rounded-lg font-medium text-xs transition-colors"
+                              >
+                                Cancelar entrega
+                              </button>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    </div>
                   </div>
-                </div>
-              </div>
-              );
-            })}
-          </div>
+                );
+              })}
+            </div>
           </>
         )}
       </div>
 
       {showBulkFinalizeModal && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-            <div className="bg-white rounded-3xl p-6 w-full max-w-md shadow-2xl animate-scale-up">
-                <div className="flex justify-center mb-4">
-                    <div className="p-4 bg-green-100 rounded-full text-green-600">
-                        <CheckCircle2 size={48} />
-                    </div>
-                </div>
-                <h3 className="text-2xl font-black text-center text-gray-800 mb-2">Deu tudo certo?</h3>
-                <p className="text-center text-gray-500 mb-6 font-medium">
-                    Você abriu a rota para {bulkDeliveries.length} destinos. Deseja finalizar todas essas entregas de uma vez?
-                </p>
-                <div className="space-y-3">
-                    <button 
-                        onClick={finalizeBulk}
-                        className="w-full py-4 bg-green-600 text-white rounded-xl font-bold shadow-lg hover:bg-green-700 active:scale-95 transition-all text-lg"
-                    >
-                        Sim, finalizar todas
-                    </button>
-                    <button 
-                        onClick={() => setShowBulkFinalizeModal(false)}
-                        className="w-full py-4 bg-gray-100 text-gray-600 rounded-xl font-bold hover:bg-gray-200 active:scale-95 transition-all"
-                    >
-                        Não, finalizar manualmente
-                    </button>
-                </div>
+        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="bg-white rounded-t-2xl sm:rounded-2xl border border-slate-200 p-6 w-full max-w-md shadow-xl animate-sheet-up sm:animate-scale-up pb-safe">
+            <div className="w-12 h-12 mx-auto mb-4 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
+              <CheckCircle2 size={24} />
             </div>
+            <h3 className="text-lg font-bold text-center text-slate-900">Finalizar rota múltipla?</h3>
+            <p className="text-center text-sm text-slate-500 mt-1.5 mb-5">
+              Você abriu a rota para {bulkDeliveries.length} destinos. Deseja finalizar todas essas entregas agora?
+            </p>
+            <div className="space-y-2.5">
+              <button
+                onClick={finalizeBulk}
+                className="w-full min-h-[46px] py-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-semibold text-sm transition-colors"
+              >
+                Sim, finalizar todas
+              </button>
+              <button
+                onClick={() => setShowBulkFinalizeModal(false)}
+                className="w-full min-h-[44px] py-2.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 rounded-xl font-medium text-sm transition-colors"
+              >
+                Não, finalizar manualmente
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
       {isGpsMandatory && gpsGateState !== 'active' && (
-        <div className="fixed inset-0 z-[600] bg-blue-950/95 backdrop-blur-md flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl p-7 w-full max-w-md shadow-2xl text-center space-y-5 border border-blue-100">
+        <div className="fixed inset-0 z-[600] bg-slate-950/90 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl p-6 sm:p-7 w-full max-w-md shadow-2xl text-center space-y-5 border border-slate-200">
             <div
-              className={`mx-auto w-20 h-20 rounded-3xl flex items-center justify-center ${
+              className={`mx-auto w-14 h-14 rounded-xl flex items-center justify-center ${
                 gpsGateState === 'requesting'
-                  ? 'bg-blue-100 text-blue-600'
-                  : 'bg-red-100 text-red-600'
+                  ? 'bg-slate-100 text-slate-700'
+                  : 'bg-red-50 text-red-600'
               }`}
             >
               {gpsGateState === 'requesting' ? (
-                <MapPin size={40} className="animate-bounce" />
+                <MapPin size={28} className="animate-pulse" />
               ) : (
-                <AlertCircle size={40} />
+                <AlertCircle size={28} />
               )}
             </div>
 
             <div className="space-y-2">
-              <h2 className="text-2xl font-black text-gray-900 leading-tight">
+              <h2 className="text-xl font-bold text-slate-900 leading-tight">
                 {gpsGateState === 'requesting'
                   ? 'Ative o GPS para acessar'
                   : gpsGateState === 'denied'
@@ -1048,18 +1060,18 @@ export default function DeliveryPanel({ storeId, user, settings, orders, storeSl
                       ? 'GPS não suportado'
                       : 'Sinal de GPS indisponível'}
               </h2>
-              <p className="text-sm text-gray-600 font-medium leading-relaxed">
+              <p className="text-sm text-slate-600 leading-relaxed">
                 {gpsGateState === 'requesting'
                   ? 'O compartilhamento de localização em tempo real é obrigatório no portal do entregador. Aceite a solicitação do navegador para continuar.'
                   : gpsGateState === 'denied'
-                    ? 'Você bloqueou o acesso à localização. Para usar o portal de entregas, abra as permissões do navegador (ícone de cadeado ao lado do endereço), permita a Localização e toque em Tentar Novamente.'
+                    ? 'Você bloqueou o acesso à localização. Abra as permissões do navegador (ícone de cadeado ao lado do endereço), permita a Localização e toque em Tentar novamente.'
                     : gpsGateState === 'unsupported'
                       ? 'Este dispositivo ou navegador não oferece suporte à geolocalização. Acesse o portal por um celular ou navegador compatível.'
                       : (gpsErrorMsg || 'Não foi possível obter sua localização agora. Certifique-se de que o GPS do aparelho está ligado e tente novamente.')}
               </p>
             </div>
 
-            <div className="bg-blue-50 border border-blue-100 rounded-2xl p-3 text-xs text-blue-900 font-semibold">
+            <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs text-slate-600">
               Sua posição é atualizada de forma econômica apenas para acompanhamento das entregas pela loja.
             </div>
 
@@ -1068,19 +1080,19 @@ export default function DeliveryPanel({ storeId, user, settings, orders, storeSl
                 <button
                   type="button"
                   onClick={handleRetryGps}
-                  className="w-full py-4 bg-blue-600 hover:bg-blue-700 text-white rounded-2xl font-black text-sm uppercase tracking-wider shadow-lg active:scale-95 transition-all flex items-center justify-center gap-2"
+                  className="w-full min-h-[48px] py-3 bg-slate-900 hover:bg-slate-800 text-white rounded-xl font-semibold text-sm transition-colors flex items-center justify-center gap-2"
                 >
-                  <RefreshCw size={18} className={gpsGateState === 'requesting' ? 'animate-spin' : ''} />
-                  {gpsGateState === 'requesting' ? 'Verificar GPS novamente' : 'Tentar Novamente'}
+                  <RefreshCw size={16} className={gpsGateState === 'requesting' ? 'animate-spin' : ''} />
+                  {gpsGateState === 'requesting' ? 'Verificar GPS novamente' : 'Tentar novamente'}
                 </button>
               )}
               <button
                 type="button"
                 onClick={handleLogoutWithGps}
-                className="w-full py-3.5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-2xl font-bold text-sm transition-all flex items-center justify-center gap-2"
+                className="w-full min-h-[44px] py-2.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 rounded-xl font-medium text-sm transition-colors flex items-center justify-center gap-2"
               >
-                <LogOut size={18} />
-                Sair do Portal
+                <LogOut size={16} />
+                Sair do portal
               </button>
             </div>
           </div>
@@ -1088,14 +1100,18 @@ export default function DeliveryPanel({ storeId, user, settings, orders, storeSl
       )}
 
       {errorMsg && (
-        <div className="fixed inset-0 z-[500] bg-black/60 backdrop-blur-sm flex items-center justify-center p-6 animate-fade-in" onClick={() => setErrorMsg(null)}>
-          <div className="bg-white p-8 rounded-[2.5rem] shadow-2xl text-center space-y-4 animate-scale-up max-w-sm w-full border border-orange-100" onClick={e => e.stopPropagation()}>
-            <div className="relative mx-auto w-20 h-20 bg-orange-100 text-orange-600 rounded-3xl flex items-center justify-center">
-              <div className="absolute inset-0 bg-orange-100/50 rounded-3xl animate-ping" />
-              <AlertCircle size={40} className="relative z-10" />
+        <div className="fixed inset-0 z-[500] bg-slate-950/50 backdrop-blur-[2px] flex items-center justify-center p-4" onClick={() => setErrorMsg(null)}>
+          <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-xl text-center space-y-4 max-w-sm w-full" onClick={e => e.stopPropagation()}>
+            <div className="mx-auto w-12 h-12 bg-amber-50 text-amber-600 rounded-xl flex items-center justify-center">
+              <AlertCircle size={24} />
             </div>
-            <p className="font-bold text-gray-800 text-lg leading-tight">{errorMsg}</p>
-            <button onClick={() => setErrorMsg(null)} className="w-full py-4 bg-blue-600 text-white rounded-2xl font-black uppercase text-xs tracking-widest shadow-xl active:scale-95 transition-all">Entendi</button>
+            <p className="font-semibold text-slate-900 text-sm leading-snug">{errorMsg}</p>
+            <button
+              onClick={() => setErrorMsg(null)}
+              className="w-full min-h-[44px] py-2.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl font-semibold text-sm transition-colors"
+            >
+              Entendi
+            </button>
           </div>
         </div>
       )}

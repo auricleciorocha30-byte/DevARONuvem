@@ -136,56 +136,58 @@ const WaitstaffManagement: React.FC<Props> = ({ currentStore, settings, onUpdate
   };
 
   return (
-    <div className="space-y-8 max-w-5xl text-zinc-900">
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-        <section className="bg-white p-8 rounded-[2.5rem] shadow-sm border border-gray-100 flex flex-col">
-          <div className="flex items-center gap-4 mb-8">
-            <div className="p-3 bg-blue-500 rounded-2xl text-white shadow-lg">
-              <ShieldCheck size={24} />
+    <div className="space-y-6 max-w-5xl text-slate-900">
+      <div>
+        <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900">Equipe e Permissões</h1>
+        <p className="text-slate-500 text-sm mt-0.5">Gerencie colaboradores, comissões e regras de alçada do atendimento.</p>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        {/* Permissões */}
+        <section className="bg-white rounded-xl border border-slate-200 overflow-hidden flex flex-col">
+          <div className="px-5 py-4 border-b border-slate-200 flex items-center gap-3">
+            <div className="w-9 h-9 rounded-lg bg-slate-100 text-slate-700 flex items-center justify-center shrink-0">
+              <ShieldCheck size={18} />
             </div>
-            <h2 className="text-xl font-bold text-gray-800">Permissões de Atendimento</h2>
+            <div>
+              <h2 className="text-base font-semibold text-slate-900">Permissões de atendimento</h2>
+              <p className="text-xs text-slate-500">Aplicáveis apenas ao cargo Atendente.</p>
+            </div>
           </div>
 
-          <div className="mb-6 p-4 bg-blue-50 rounded-2xl border border-blue-100 flex items-start gap-3">
-             <AlertCircle size={20} className="text-blue-500 shrink-0 mt-0.5" />
-             <p className="text-[11px] text-blue-700 font-bold uppercase leading-snug">
-               Nota: Estas restrições aplicam-se apenas aos usuários com cargo de "ATENDENTE". Usuários "GERENTE" possuem acesso total irrestrito.
-             </p>
-          </div>
-
-          <div className="space-y-4 flex-1">
-            <PermissionCard 
-              title="Finalizar Pedidos" 
-              description="Permite que o atendente marque pedidos como ENTREGUES."
-              icon={<CheckCircle2 className="text-green-500" />}
+          <div className="divide-y divide-slate-100 flex-1">
+            <PermissionRow
+              title="Finalizar pedidos"
+              description="Permite marcar pedidos como entregues."
               checked={settings.canWaitstaffFinishOrder}
               onChange={() => togglePermission('canWaitstaffFinishOrder')}
             />
-            <PermissionCard 
-              title="Cancelar/Excluir Itens e Pedidos" 
-              description="Permite que o atendente cancele, exclua pedidos ou remova itens."
-              icon={<XCircle className="text-red-500" />}
+            <PermissionRow
+              title="Cancelar ou excluir itens e pedidos"
+              description="Permite cancelar, excluir pedidos ou remover itens."
               checked={settings.canWaitstaffCancelItems}
               onChange={() => togglePermission('canWaitstaffCancelItems')}
             />
-            <PermissionCard 
-              title="Alterar Pedidos Lançados" 
-              description="Permite que o atendente altere itens, quantidades ou dados de pedidos já lançados."
-              icon={<Edit2 className="text-amber-500" />}
+            <PermissionRow
+              title="Alterar pedidos lançados"
+              description="Permite editar itens, quantidades ou dados de pedidos."
               checked={!!settings.canWaitstaffEditOrders}
               onChange={() => togglePermission('canWaitstaffEditOrders')}
             />
-            <PermissionCard 
-              title="Devolução/Estorno" 
-              description="Permite que o atendente realize devoluções ou estornos de pedidos."
-              icon={<RotateCcw className="text-rose-500" />}
+            <PermissionRow
+              title="Devolução e estorno"
+              description="Permite realizar devoluções ou estornos."
               checked={!!settings.canWaitstaffRefund}
               onChange={() => togglePermission('canWaitstaffRefund')}
             />
-            <div className={`p-5 rounded-3xl border-2 transition-all ${settings.canWaitstaffGiveDiscount ? 'border-amber-200 bg-amber-50/30' : 'border-gray-50 bg-gray-50/50'}`}>
-              <div className="flex items-center justify-between mb-3">
-                <div className="w-10 h-10 rounded-xl bg-white shadow-sm flex items-center justify-center">
-                  <Percent className="text-amber-500" />
+
+            <div className="p-5 space-y-3">
+              <div className="flex items-start justify-between gap-4">
+                <div>
+                  <h3 className="font-medium text-slate-900 text-sm">Desconto manual no PDV</h3>
+                  <p className="text-xs text-slate-500 mt-0.5 leading-snug">
+                    Permite aplicar desconto manual ao finalizar vendas no caixa.
+                  </p>
                 </div>
                 <Switch
                   checked={!!settings.canWaitstaffGiveDiscount}
@@ -201,15 +203,12 @@ const WaitstaffManagement: React.FC<Props> = ({ currentStore, settings, onUpdate
                   }}
                 />
               </div>
-              <h3 className="font-bold text-gray-800 text-sm mb-1">Desconto Manual no PDV</h3>
-              <p className="text-[10px] text-gray-500 leading-tight">
-                Permite que o atendente aplique desconto manual ao finalizar uma venda no PDV.
-              </p>
+
               {settings.canWaitstaffGiveDiscount ? (
-                <div className="mt-3 pt-3 border-t border-amber-200/60 flex flex-col gap-2">
+                <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg space-y-2">
                   <div className="flex items-center justify-between gap-3">
-                    <label className="text-[11px] font-bold text-amber-900">
-                      Alçada máxima sem gerente:
+                    <label className="text-xs font-medium text-slate-700">
+                      Limite sem senha de gerente
                     </label>
                     <div className="relative w-24 shrink-0">
                       <input
@@ -226,141 +225,185 @@ const WaitstaffManagement: React.FC<Props> = ({ currentStore, settings, onUpdate
                             waitstaffMaxDiscountPercent: clamped
                           });
                         }}
-                        className="w-full py-1.5 pl-2.5 pr-6 text-sm font-black text-right bg-white border border-amber-200 rounded-xl outline-none focus:ring-2 focus:ring-amber-400"
+                        className="w-full min-h-[38px] py-1.5 pl-2.5 pr-7 text-sm font-semibold tabular-nums text-right bg-white border border-slate-300 rounded-lg outline-none focus:ring-2 focus:ring-slate-900/10 focus:border-slate-500"
                       />
-                      <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs font-bold text-gray-400">%</span>
+                      <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-slate-400">%</span>
                     </div>
                   </div>
-                  <p className="text-[10px] text-amber-800 font-medium leading-tight">
+                  <p className="text-xs text-slate-500 leading-snug">
                     {(settings.waitstaffMaxDiscountPercent ?? 0) >= 100
                       ? 'Liberado até 100% sem senha de gerente.'
                       : (settings.waitstaffMaxDiscountPercent ?? 0) > 0
-                        ? `Até ${settings.waitstaffMaxDiscountPercent}% o atendente aplica direto; acima disso exigirá senha de gerente.`
-                        : 'Alçada em 0%: qualquer desconto exigirá senha de gerente.'}
+                        ? `Até ${settings.waitstaffMaxDiscountPercent}% aplica direto; acima disso exige senha de gerente.`
+                        : 'Limite em 0%: qualquer desconto exige senha de gerente.'}
                   </p>
                 </div>
               ) : (
-                <p className="mt-2.5 text-[10px] font-bold text-orange-700 bg-orange-50 px-2.5 py-1.5 rounded-xl border border-orange-100">
-                  Bloqueado para atendentes: exigirá senha de Gerente para aplicar descontos no PDV.
+                <p className="text-xs text-amber-800 bg-amber-50 px-3 py-2 rounded-lg border border-amber-200/70">
+                  Bloqueado para atendentes: exige senha de gerente para descontos no PDV.
                 </p>
               )}
             </div>
           </div>
+
+          <div className="px-5 py-3 bg-slate-50 border-t border-slate-200 text-xs text-slate-500 flex items-center gap-2">
+            <AlertCircle size={14} className="shrink-0 text-slate-400" />
+            <span>Usuários com cargo Gerente têm acesso irrestrito.</span>
+          </div>
         </section>
 
-        <section className="bg-white p-8 rounded-[2.5rem] shadow-sm border border-gray-100">
-          <div className="flex items-center gap-4 mb-8">
-            <div className={`p-3 rounded-2xl text-white shadow-lg ${editingId ? 'bg-blue-500' : 'bg-orange-500'}`}>
-              {editingId ? <Edit2 size={24} /> : <UserPlus size={24} />}
+        {/* Equipe */}
+        <section className="bg-white rounded-xl border border-slate-200 overflow-hidden flex flex-col">
+          <div className="px-5 py-4 border-b border-slate-200 flex items-center gap-3">
+            <div className="w-9 h-9 rounded-lg bg-slate-100 text-slate-700 flex items-center justify-center shrink-0">
+              {editingId ? <Edit2 size={18} /> : <UserPlus size={18} />}
             </div>
-            <h2 className="text-xl font-bold text-gray-800">{editingId ? 'Editar Membro' : 'Novo Membro'}</h2>
+            <div>
+              <h2 className="text-base font-semibold text-slate-900">
+                {editingId ? 'Editar colaborador' : 'Adicionar colaborador'}
+              </h2>
+              <p className="text-xs text-slate-500">Defina credenciais, função e comissão.</p>
+            </div>
           </div>
-          
-          <form onSubmit={handleAddStaff} className="space-y-4 mb-8">
-            <div className="grid grid-cols-1 gap-4">
-              <input 
-                type="text" 
-                placeholder="Nome do Atendente" 
-                value={newName}
-                onChange={e => setNewName(e.target.value)}
-                className="p-4 bg-gray-50 rounded-2xl border border-gray-100 outline-none focus:ring-2 focus:ring-orange-500 font-medium"
-                required
+
+          <form onSubmit={handleAddStaff} className="p-5 border-b border-slate-200 space-y-3.5">
+            <input
+              type="text"
+              placeholder="Nome do colaborador"
+              value={newName}
+              onChange={e => setNewName(e.target.value)}
+              className="w-full min-h-[44px] px-3.5 py-2.5 bg-white rounded-lg border border-slate-300 outline-none focus:ring-2 focus:ring-slate-900/10 focus:border-slate-500 text-sm"
+              required
+            />
+            <input
+              type="password"
+              placeholder="Senha de acesso"
+              value={newPass}
+              onChange={e => setNewPass(e.target.value)}
+              className="w-full min-h-[44px] px-3.5 py-2.5 bg-white rounded-lg border border-slate-300 outline-none focus:ring-2 focus:ring-slate-900/10 focus:border-slate-500 text-sm"
+              required
+            />
+            {newRole === 'ENTREGADOR' && (
+              <input
+                type="tel"
+                placeholder="Telefone / WhatsApp do entregador"
+                value={newPhone}
+                onChange={e => setNewPhone(e.target.value)}
+                className="w-full min-h-[44px] px-3.5 py-2.5 bg-white rounded-lg border border-slate-300 outline-none focus:ring-2 focus:ring-slate-900/10 focus:border-slate-500 text-sm tabular-nums"
               />
-              <input 
-                type="password" 
-                placeholder="Senha de Acesso" 
-                value={newPass}
-                onChange={e => setNewPass(e.target.value)}
-                className="p-4 bg-gray-50 rounded-2xl border border-gray-100 outline-none focus:ring-2 focus:ring-orange-500 font-medium"
-                required
-              />
-              {newRole === 'ENTREGADOR' && (
-                <input 
-                  type="tel" 
-                  placeholder="Telefone/WhatsApp do Entregador" 
-                  value={newPhone}
-                  onChange={e => setNewPhone(e.target.value)}
-                  className="p-4 bg-gray-50 rounded-2xl border border-gray-100 outline-none focus:ring-2 focus:ring-orange-500 font-medium"
-                />
-              )}
-              <div className="flex bg-gray-50 p-1 rounded-2xl border border-gray-100">
-                {(['ATENDENTE', 'GERENTE', 'ENTREGADOR'] as const).map(role => (
-                   <button 
-                     key={role}
-                     type="button"
-                     onClick={() => setNewRole(role)}
-                     className={`flex-1 py-3 rounded-xl font-bold text-xs transition-all flex items-center justify-center gap-2 ${newRole === role ? 'bg-primary text-white shadow-md' : 'text-gray-400'}`}
-                   >
-                     {role === 'GERENTE' ? <Crown size={14}/> : role === 'ENTREGADOR' ? <Truck size={14}/> : <Users size={14}/>}
-                     {role}
-                   </button>
-                ))}
-              </div>
+            )}
+            <div className="inline-flex w-full bg-slate-100 p-1 rounded-lg border border-slate-200">
+              {(['ATENDENTE', 'GERENTE', 'ENTREGADOR'] as const).map(role => {
+                const label = role === 'GERENTE' ? 'Gerente' : role === 'ENTREGADOR' ? 'Entregador' : 'Atendente';
+                return (
+                  <button
+                    key={role}
+                    type="button"
+                    onClick={() => setNewRole(role)}
+                    className={`flex-1 min-h-[38px] py-1.5 px-2 rounded-md font-medium text-xs transition-colors flex items-center justify-center gap-1.5 ${
+                      newRole === role
+                        ? 'bg-white text-slate-900 shadow-sm'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {role === 'GERENTE' ? <Crown size={13} /> : role === 'ENTREGADOR' ? <Truck size={13} /> : <Users size={13} />}
+                    <span>{label}</span>
+                  </button>
+                );
+              })}
             </div>
-            <div className="flex gap-2">
-              <button 
-                type="submit" 
+            <div className="flex gap-2 pt-1">
+              <button
+                type="submit"
                 disabled={isSaving}
-                className="flex-1 py-4 bg-primary text-white rounded-2xl font-bold flex items-center justify-center gap-2 shadow-lg active:scale-95 transition-all"
+                className="flex-1 min-h-[44px] py-2.5 bg-slate-900 hover:bg-slate-800 text-white rounded-lg font-medium text-sm flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
               >
-                {isSaving ? <Loader2 className="animate-spin" /> : (editingId ? <Save size={20}/> : <UserPlus size={20}/>)}
-                {editingId ? 'Salvar Alterações' : 'Adicionar à Equipe'}
+                {isSaving ? <Loader2 className="animate-spin" size={17} /> : (editingId ? <Save size={16} /> : <UserPlus size={16} />)}
+                {editingId ? 'Salvar alterações' : 'Adicionar à equipe'}
               </button>
               {editingId && (
-                <button 
+                <button
                   type="button"
                   onClick={resetForm}
-                  className="px-6 py-4 bg-gray-100 text-gray-500 rounded-2xl font-bold flex items-center justify-center gap-2 hover:bg-gray-200 active:scale-95 transition-all"
+                  className="min-h-[44px] px-4 bg-white border border-slate-200 text-slate-600 hover:bg-slate-50 rounded-lg font-medium flex items-center justify-center transition-colors"
                 >
-                  <X size={20}/>
+                  <X size={18} />
                 </button>
               )}
             </div>
           </form>
 
-          <div className="space-y-3">
-            <h3 className="text-xs font-bold text-gray-400 uppercase tracking-widest ml-1">Equipe Atual</h3>
-            {loading ? <div className="py-10 flex justify-center"><Loader2 className="animate-spin text-gray-200" /></div> : 
-              staff.length === 0 ? <p className="text-center py-10 text-gray-300 italic text-sm">Nenhum membro cadastrado.</p> :
-              staff.map(member => (
-                <div key={member.id} className="flex items-center justify-between p-4 bg-gray-50 rounded-2xl border border-gray-100">
-                  <div className="flex items-center gap-3">
-                    <div className={`w-10 h-10 rounded-xl flex items-center justify-center border shadow-sm ${member.role === 'GERENTE' ? 'bg-orange-50 text-orange-500 border-orange-100' : member.role === 'ENTREGADOR' ? 'bg-blue-50 text-blue-500 border-blue-100' : 'bg-white text-primary border-gray-200'}`}>
-                      {member.role === 'GERENTE' ? <Crown size={18} /> : member.role === 'ENTREGADOR' ? <Truck size={18} /> : <Users size={18} />}
+          <div className="flex-1">
+            <div className="px-5 py-3 bg-slate-50 border-b border-slate-100">
+              <h3 className="text-xs font-medium text-slate-500">
+                Equipe cadastrada ({staff.length})
+              </h3>
+            </div>
+            {loading ? (
+              <div className="py-10 flex justify-center">
+                <Loader2 className="animate-spin text-slate-400" />
+              </div>
+            ) : staff.length === 0 ? (
+              <p className="text-center py-10 text-slate-400 text-sm">Nenhum membro cadastrado.</p>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {staff.map(member => (
+                  <div key={member.id} className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-9 h-9 rounded-lg bg-slate-100 text-slate-600 flex items-center justify-center shrink-0">
+                        {member.role === 'GERENTE' ? <Crown size={16} /> : member.role === 'ENTREGADOR' ? <Truck size={16} /> : <Users size={16} />}
+                      </div>
+                      <div className="min-w-0">
+                        <span className="font-medium text-slate-900 text-sm block truncate">{member.name}</span>
+                        <span className="text-xs text-slate-500">
+                          {member.role === 'GERENTE' ? 'Gerente' : member.role === 'ENTREGADOR' ? 'Entregador' : 'Atendente'}
+                        </span>
+                      </div>
                     </div>
-                    <div>
-                      <span className="font-bold text-gray-700 block leading-none">{member.name}</span>
-                      <span className="text-[9px] font-black uppercase tracking-widest opacity-40">{member.role}</span>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-3">
-                    {(member.role === 'ATENDENTE' || member.role === 'GERENTE' || member.role === 'ENTREGADOR') && (
-                      <div className="flex items-center gap-2 mr-2">
-                        <span className="text-[10px] font-bold text-gray-400 uppercase hidden sm:inline">
-                          {member.role === 'ENTREGADOR' ? 'Taxa Fixa:' : 'Comissão:'}
+
+                    <div className="flex items-center gap-2 ml-auto">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-xs text-slate-500 hidden sm:inline">
+                          {member.role === 'ENTREGADOR' ? 'Taxa fixa' : 'Comissão'}
                         </span>
                         <div className="relative w-24">
-                          {member.role === 'ENTREGADOR' && <span className="absolute left-2 top-1/2 -translate-y-1/2 text-xs font-bold text-gray-400">R$</span>}
-                          <input 
-                            type="number" 
-                            min="0" 
-                            max={member.role === 'ENTREGADOR' ? "1000" : "100"} 
+                          {member.role === 'ENTREGADOR' && (
+                            <span className="absolute left-2 top-1/2 -translate-y-1/2 text-xs text-slate-400">R$</span>
+                          )}
+                          <input
+                            type="number"
+                            min="0"
+                            max={member.role === 'ENTREGADOR' ? "1000" : "100"}
                             step="0.1"
                             value={settings.waitstaffCommissions?.[member.id] || ''}
                             onChange={(e) => handleUpdateCommission(member.id, parseFloat(e.target.value) || 0)}
                             placeholder="0"
-                            className={`w-full py-1.5 px-2 text-sm font-bold text-right bg-white border border-gray-200 rounded-lg outline-none focus:border-orange-500 ${member.role === 'ENTREGADOR' ? 'pl-7' : 'pr-6'}`}
+                            className={`w-full min-h-[36px] py-1 px-2 text-sm tabular-nums text-right bg-white border border-slate-300 rounded-lg outline-none focus:border-slate-500 ${member.role === 'ENTREGADOR' ? 'pl-7' : 'pr-6'}`}
                           />
-                          {member.role !== 'ENTREGADOR' && <span className="absolute right-2 top-1/2 -translate-y-1/2 text-xs font-bold text-gray-400">%</span>}
+                          {member.role !== 'ENTREGADOR' && (
+                            <span className="absolute right-2 top-1/2 -translate-y-1/2 text-xs text-slate-400">%</span>
+                          )}
                         </div>
                       </div>
-                    )}
-                    <button onClick={() => handleEditStaff(member)} className="p-2 text-blue-300 hover:text-blue-500 transition-colors"><Edit2 size={18}/></button>
-                    <button onClick={() => handleDeleteStaff(member.id)} className="p-2 text-red-300 hover:text-red-500 transition-colors"><Trash2 size={18}/></button>
+                      <button
+                        onClick={() => handleEditStaff(member)}
+                        aria-label="Editar colaborador"
+                        className="w-9 h-9 flex items-center justify-center text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors"
+                      >
+                        <Edit2 size={15} />
+                      </button>
+                      <button
+                        onClick={() => handleDeleteStaff(member.id)}
+                        aria-label="Remover colaborador"
+                        className="w-9 h-9 flex items-center justify-center text-slate-500 hover:text-red-700 hover:bg-red-50 rounded-lg transition-colors"
+                      >
+                        <Trash2 size={15} />
+                      </button>
+                    </div>
                   </div>
-                </div>
-              ))
-            }
+                ))}
+              </div>
+            )}
           </div>
         </section>
       </div>
@@ -368,14 +411,13 @@ const WaitstaffManagement: React.FC<Props> = ({ currentStore, settings, onUpdate
   );
 };
 
-const PermissionCard = ({ title, description, icon, checked, onChange }: { title: string, description: string, icon: React.ReactNode, checked: boolean, onChange: (v: boolean) => void }) => (
-  <div className={`p-5 rounded-3xl border-2 transition-all ${checked ? 'border-blue-100 bg-blue-50/20' : 'border-gray-50 bg-gray-50/50'}`}>
-    <div className="flex items-center justify-between mb-3">
-      <div className="w-10 h-10 rounded-xl bg-white shadow-sm flex items-center justify-center">{icon}</div>
-      <Switch checked={checked} onChange={onChange} />
+const PermissionRow = ({ title, description, checked, onChange }: { title: string; description: string; checked: boolean; onChange: (v: boolean) => void }) => (
+  <div className="px-5 py-4 flex items-center justify-between gap-4">
+    <div>
+      <h3 className="font-medium text-slate-900 text-sm">{title}</h3>
+      <p className="text-xs text-slate-500 mt-0.5 leading-snug">{description}</p>
     </div>
-    <h3 className="font-bold text-gray-800 text-sm mb-1">{title}</h3>
-    <p className="text-[10px] text-gray-500 leading-tight">{description}</p>
+    <Switch checked={checked} onChange={onChange} />
   </div>
 );
 

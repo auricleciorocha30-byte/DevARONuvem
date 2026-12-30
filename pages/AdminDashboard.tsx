@@ -458,164 +458,162 @@ const AdminDashboard: React.FC<Props> = ({ orders, products, settings, storeId, 
   };
 
   return (
-    <div className={`space-y-8 pb-12 text-zinc-900 animate-fade-in ${isPrintingCommissionsOnly ? 'print-commissions-only' : ''}`}>
+    <div className={`space-y-6 pb-10 text-slate-900 ${isPrintingCommissionsOnly ? 'print-commissions-only' : ''}`}>
       {/* CABEÇALHO */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 no-print">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 no-print">
         <div>
-           <h1 className="text-3xl font-brand font-bold text-gray-800">Painel de Gestão</h1>
-           <p className="text-gray-500 text-sm">Monitoramento em tempo real do faturamento.</p>
+          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900">Painel de Gestão</h1>
+          <p className="text-slate-500 text-sm mt-0.5">Acompanhamento de vendas, custos e lucro em tempo real.</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <button onClick={() => window.print()} className="flex items-center gap-2 px-6 py-3 bg-primary text-white rounded-xl font-bold shadow-lg hover:opacity-90 transition-all active:scale-95 text-xs">
-            <Printer size={16} className="text-secondary" /> Imprimir Tudo
+          <button
+            onClick={() => window.print()}
+            className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-lg font-medium transition-colors text-sm"
+          >
+            <Printer size={16} /> Imprimir relatório
           </button>
         </div>
       </div>
 
-      {/* BARRA DE FILTROS - SIMPLIFICADA (SÓ DIA) */}
-      <div className="bg-white p-5 rounded-[2.5rem] shadow-sm border border-gray-100 flex flex-wrap items-center gap-6 no-print">
-        <div className="flex items-center gap-3 text-primary">
-            <Filter size={20} className="text-secondary" />
-            <span className="text-xs font-black uppercase tracking-widest">Filtros:</span>
-        </div>
-        
-        <div className="flex flex-col gap-1">
-            <label className="text-[10px] font-black text-gray-400 uppercase tracking-widest ml-1">Selecionar Dia</label>
-            <select 
-                value={filterDay} 
-                onChange={(e) => setFilterDay(Number(e.target.value))}
-                className="bg-gray-50 border border-gray-100 rounded-xl px-4 py-3 text-xs font-bold outline-none focus:ring-2 focus:ring-secondary/20 min-w-[150px] shadow-sm"
-            >
-                <option value={0}>Mês Inteiro (Todos)</option>
-                {Array.from({ length: new Date(filterYear, filterMonth, 0).getDate() }, (_, i) => (
-                    <option key={i + 1} value={i + 1}>Apenas Dia {i + 1}</option>
-                ))}
-            </select>
+      {/* BARRA DE FILTROS */}
+      <div className="bg-white p-4 rounded-xl border border-slate-200 flex flex-wrap items-end gap-3 sm:gap-4 no-print">
+        <div className="flex flex-col gap-1 flex-1 min-w-[140px] sm:flex-none">
+          <label className="text-xs font-medium text-slate-600">Dia</label>
+          <select
+            value={filterDay}
+            onChange={(e) => setFilterDay(Number(e.target.value))}
+            className="min-h-[42px] bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm text-slate-900 outline-none focus:ring-2 focus:ring-slate-900/10 focus:border-slate-500 min-w-[150px]"
+          >
+            <option value={0}>Mês inteiro</option>
+            {Array.from({ length: new Date(filterYear, filterMonth, 0).getDate() }, (_, i) => (
+              <option key={i + 1} value={i + 1}>Dia {i + 1}</option>
+            ))}
+          </select>
         </div>
 
-        <div className="flex gap-4">
-            <div className="flex flex-col gap-1">
-                <label className="text-[10px] font-black text-gray-400 uppercase tracking-widest ml-1">Selecionar Mês</label>
-                <select 
-                    value={filterMonth === -1 ? 'both' : `${filterYear}-${filterMonth}`}
-                    onChange={(e) => {
-                        if (e.target.value === 'both') {
-                            setFilterMonth(-1);
-                            setFilterYear(currentYearValue);
-                            setFilterDay(0);
-                        } else {
-                            const [y, m] = e.target.value.split('-');
-                            setFilterYear(Number(y));
-                            setFilterMonth(Number(m));
-                            setFilterDay(0); // reset day when changing month
-                        }
-                    }}
-                    className="bg-gray-50 border border-gray-100 rounded-xl px-4 py-3 text-xs font-bold outline-none focus:ring-2 focus:ring-secondary/20 min-w-[150px] shadow-sm"
-                >
-                    <option value="both">
-                        Ambos os meses
-                    </option>
-                    <option value={`${currentYearValue}-${currentMonthValue}`}>
-                        {months[currentMonthValue - 1]} / {currentYearValue} (Atual)
-                    </option>
-                    <option value={`${previousYearValue}-${previousMonthValue}`}>
-                        {months[previousMonthValue - 1]} / {previousYearValue} (Anterior)
-                    </option>
-                </select>
-            </div>
+        <div className="flex flex-col gap-1 flex-1 min-w-[160px] sm:flex-none">
+          <label className="text-xs font-medium text-slate-600">Mês</label>
+          <select
+            value={filterMonth === -1 ? 'both' : `${filterYear}-${filterMonth}`}
+            onChange={(e) => {
+              if (e.target.value === 'both') {
+                setFilterMonth(-1);
+                setFilterYear(currentYearValue);
+                setFilterDay(0);
+              } else {
+                const [y, m] = e.target.value.split('-');
+                setFilterYear(Number(y));
+                setFilterMonth(Number(m));
+                setFilterDay(0);
+              }
+            }}
+            className="min-h-[42px] bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm text-slate-900 outline-none focus:ring-2 focus:ring-slate-900/10 focus:border-slate-500 min-w-[170px]"
+          >
+            <option value="both">Últimos 2 meses</option>
+            <option value={`${currentYearValue}-${currentMonthValue}`}>
+              {months[currentMonthValue - 1]} / {currentYearValue}
+            </option>
+            <option value={`${previousYearValue}-${previousMonthValue}`}>
+              {months[previousMonthValue - 1]} / {previousYearValue}
+            </option>
+          </select>
         </div>
 
-        <div className="ml-auto flex items-center gap-4">
-            <div className="hidden lg:flex flex-col items-end">
-                <p className="text-[10px] font-black text-gray-400 uppercase tracking-widest leading-none mb-1">Total de Pedidos</p>
-                <p className="text-sm font-bold text-primary">{filteredOrders.length}</p>
-            </div>
-            <div className="hidden lg:flex w-12 h-12 bg-orange-50 rounded-2xl items-center justify-center text-orange-500 shadow-sm border border-orange-100">
-                <Calendar size={22} />
-            </div>
-        </div>
-      </div>
-
-      {/* CABEÇALHO DE IMPRESSÃO - OTIMIZADO */}
-      <div className="hidden print:block mb-8 border-b-2 border-primary pb-6">
-          <div className="flex justify-between items-end">
-              <div>
-                <h2 className="text-2xl font-brand font-bold text-primary">{settings.storeName}</h2>
-                <p className="text-xs font-bold text-gray-500 uppercase tracking-widest mt-1">Relatório Administrativo</p>
-              </div>
-              <div className="text-right">
-                <p className="text-[10px] font-black text-primary uppercase tracking-tighter">Período Selecionado:</p>
-                <p className="text-lg font-bold">
-                    {filterMonth === -1 ? 'Últimos 2 Meses' : (filterDay !== 0 ? `${filterDay} de ` : 'Mês de ') + months[filterMonth - 1] + ' de ' + filterYear}
-                </p>
-              </div>
+        <div className="ml-auto flex items-center gap-2 text-right pb-1">
+          <div>
+            <p className="text-xs text-slate-500 leading-none">Pedidos no período</p>
+            <p className="text-lg font-bold text-slate-900 tabular-nums leading-tight mt-0.5">{filteredOrders.length}</p>
           </div>
+        </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 print:block">
-        <div className="lg:col-span-8 space-y-8 print:block print:w-full">
-            {/* CARDS DE ATALHO (SUMIR NA IMPRESSÃO) */}
-            <section className="space-y-3 no-print">
-                <h2 className="text-[10px] font-black uppercase text-gray-400 tracking-widest ml-1">Painéis Operacionais</h2>
-                <div className="grid grid-cols-2 sm:grid-cols-5 gap-4">
-                    <OpPanelLink to={`/pdv${lojaParam}`} label="PDV / Caixa" icon={<ShoppingBag size={24} />} color="bg-green-50 text-green-600 border-green-100" />
-                    <OpPanelLink to={`/atendimento${lojaParam}`} label="Atendimento" icon={<UserRound size={24} />} color="bg-orange-50 text-orange-600 border-orange-100" />
-                    <OpPanelLink to={`/entregas${lojaParam}`} label="Entregas" icon={<Truck size={24} />} color="bg-blue-50 text-blue-600 border-blue-100" />
-                    <OpPanelLink to={`/cozinha${lojaParam}`} label="Produção" icon={<ChefHat size={24} />} color="bg-blue-50 text-blue-600 border-blue-100" />
-                    <OpPanelLink to={`/tv${lojaParam}`} label="Painel TV" icon={<Tv size={24} />} color="bg-purple-50 text-purple-600 border-purple-100" />
-                    {onLogout && (
-                        <button 
-                            onClick={onLogout}
-                            className="p-6 rounded-[2.5rem] flex flex-col items-center gap-3 border transition-all active:scale-95 bg-red-50 text-red-600 border-red-100 shadow-sm hover:shadow-xl group"
-                        >
-                            <div className="p-3 bg-white rounded-2xl shadow-sm transition-transform group-hover:scale-110">
-                                <LogOut size={24} />
-                            </div>
-                            <span className="text-xs font-black uppercase tracking-widest">Sair</span>
-                        </button>
-                    )}
-                </div>
-            </section>
+      {/* CABEÇALHO DE IMPRESSÃO */}
+      <div className="hidden print:block mb-8 border-b-2 border-slate-900 pb-6">
+        <div className="flex justify-between items-end">
+          <div>
+            <h2 className="text-2xl font-bold text-slate-900">{settings.storeName}</h2>
+            <p className="text-xs font-medium text-slate-500 mt-1">Relatório Administrativo</p>
+          </div>
+          <div className="text-right">
+            <p className="text-xs text-slate-500">Período selecionado</p>
+            <p className="text-lg font-bold text-slate-900">
+              {filterMonth === -1 ? 'Últimos 2 Meses' : (filterDay !== 0 ? `${filterDay} de ` : 'Mês de ') + months[filterMonth - 1] + ' de ' + filterYear}
+            </p>
+          </div>
+        </div>
+      </div>
 
-            {/* KPIs */}
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4 no-print-commissions">
-                <StatCard icon={<TrendingUp className="text-green-500" />} label="Faturamento" value={`R$ ${totalSales.toFixed(2)}`} color="bg-green-50" />
-                <StatCard icon={<ShoppingBag className="text-blue-500" />} label="Vendas (Qtd)" value={totalOrdersCount.toString()} color="bg-blue-50" />
-                <StatCard icon={<XCircle className="text-red-500" />} label="Cancelamentos" value={canceledOrdersCount.toString()} color="bg-red-50" />
-                <StatCard icon={<TrendingUp className="text-red-500 rotate-180" />} label="Custo Total" value={`R$ ${profitData.costTotal.toFixed(2)}`} color="bg-red-50/50" />
-                <StatCard icon={<TrendingUp className="text-emerald-500" />} label="Lucro Líquido" value={`R$ ${profitData.profitTotal.toFixed(2)} (${profitData.profitMarginTotal.toFixed(1)}%)`} color="bg-emerald-50" />
+      {/* KPIs */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 bg-white border border-slate-200 rounded-xl divide-y sm:divide-y-0 divide-x divide-slate-200 overflow-hidden no-print-commissions">
+        <StatCard label="Faturamento" value={`R$ ${totalSales.toFixed(2)}`} accent="text-slate-900" />
+        <StatCard label="Vendas" value={totalOrdersCount.toString()} accent="text-slate-900" />
+        <StatCard label="Cancelamentos" value={canceledOrdersCount.toString()} accent={canceledOrdersCount > 0 ? 'text-red-600' : 'text-slate-900'} />
+        <StatCard label="Custo total" value={`R$ ${profitData.costTotal.toFixed(2)}`} accent="text-slate-700" />
+        <StatCard label="Lucro líquido" value={`R$ ${profitData.profitTotal.toFixed(2)}`} sub={`${profitData.profitMarginTotal.toFixed(1)}% margem`} accent="text-emerald-700" />
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 print:block">
+        <div className="lg:col-span-8 space-y-6 print:block print:w-full">
+          {/* ATALHOS OPERACIONAIS */}
+          <section className="space-y-2.5 no-print">
+            <h2 className="text-xs font-semibold text-slate-500">Módulos operacionais</h2>
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2.5">
+              <OpPanelLink to={`/pdv${lojaParam}`} label="PDV / Caixa" icon={<ShoppingBag size={18} />} />
+              <OpPanelLink to={`/atendimento${lojaParam}`} label="Atendimento" icon={<UserRound size={18} />} />
+              <OpPanelLink to={`/entregas${lojaParam}`} label="Entregas" icon={<Truck size={18} />} />
+              <OpPanelLink to={`/cozinha${lojaParam}`} label="Produção" icon={<ChefHat size={18} />} />
+              <OpPanelLink to={`/tv${lojaParam}`} label="Painel TV" icon={<Tv size={18} />} />
+              {onLogout && (
+                <button
+                  onClick={onLogout}
+                  className="min-h-[72px] p-3 rounded-xl flex flex-col items-center justify-center gap-1.5 border border-slate-200 bg-white hover:bg-red-50 hover:border-red-200 text-slate-600 hover:text-red-700 transition-colors"
+                >
+                  <LogOut size={18} />
+                  <span className="text-xs font-medium">Sair</span>
+                </button>
+              )}
             </div>
+          </section>
 
-            {/* GRÁFICO */}
-            <section className="bg-white p-8 rounded-[3rem] shadow-sm border border-gray-100 no-print-commissions">
-                <h2 className="text-xl font-bold text-gray-800 mb-6 flex items-center gap-2">
-                    <TrendingUp className="text-secondary" /> {filterDay !== 0 ? `Desempenho Dia ${filterDay}` : `Faturamento por Dia da Semana (${months[filterMonth-1]})`}
-                </h2>
-                <div className="h-64 w-full">
-                    <ResponsiveContainer width="100%" height="100%">
-                        <BarChart data={chartData}>
-                            <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f3f4f6" />
-                            <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{fontSize: 10, fontWeight: 'bold'}} />
-                            <YAxis axisLine={false} tickLine={false} tick={{fontSize: 10, fontWeight: 'bold'}} />
-                            <Tooltip cursor={{fill: '#f9fafb'}} contentStyle={{borderRadius: '1rem', border: 'none', boxShadow: '0 10px 15px -3px rgb(0 0 0 / 0.1)'}} />
-                            <Bar dataKey="sales" radius={[10, 10, 10, 10]} barSize={20}>
-                                {chartData.map((entry, index) => (
-                                    <Cell key={`cell-${index}`} fill={index === 5 || index === 6 ? '#f68c3e' : '#001F3F'} />
-                                ))}
-                            </Bar>
-                        </BarChart>
-                    </ResponsiveContainer>
-                </div>
-                <p className="text-[9px] text-gray-400 mt-4 text-center italic">Relatório gerado em {currentYearValue}. {filterDay === 0 ? "Exibindo média acumulada do mês." : `Exibindo dados do dia ${filterDay}.`}</p>
-            </section>
+          {/* GRÁFICO */}
+          <section className="bg-white p-5 sm:p-6 rounded-xl border border-slate-200 no-print-commissions">
+            <div className="flex items-center justify-between gap-2 mb-5">
+              <h2 className="text-base font-semibold text-slate-900">
+                {filterDay !== 0 ? `Desempenho — Dia ${filterDay}` : `Faturamento por dia da semana (${months[filterMonth - 1]})`}
+              </h2>
+            </div>
+            <div className="h-60 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={chartData}>
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E2E8F0" />
+                  <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{ fontSize: 12, fill: '#64748B' }} />
+                  <YAxis axisLine={false} tickLine={false} tick={{ fontSize: 11, fill: '#64748B' }} />
+                  <Tooltip
+                    cursor={{ fill: '#F8FAFC' }}
+                    formatter={(val: any) => [`R$ ${Number(val || 0).toFixed(2)}`, 'Vendas']}
+                    contentStyle={{ borderRadius: '0.5rem', border: '1px solid #E2E8F0', boxShadow: '0 4px 12px rgb(15 23 42 / 0.08)', fontSize: '12px' }}
+                  />
+                  <Bar dataKey="sales" radius={[6, 6, 0, 0]} barSize={28}>
+                    {chartData.map((entry, index) => (
+                      <Cell key={`cell-${index}`} fill={index === 5 || index === 6 ? '#F59E0B' : '#0F172A'} />
+                    ))}
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+            <p className="text-xs text-slate-500 mt-3">
+              {filterDay === 0 ? 'Acumulado por dia da semana no mês selecionado. Finais de semana em destaque.' : `Exibindo apenas o dia ${filterDay}.`}
+            </p>
+          </section>
 
-            {/* RELATÓRIO DE LUCRATIVIDADE */}
-            <section className="bg-white p-8 rounded-[3rem] shadow-sm border border-gray-100 no-print-commissions">
-                <div className="flex items-center justify-between mb-6">
-                    <h2 className="text-xl font-bold text-gray-800 flex items-center gap-2">
-                        <TrendingUp className="text-emerald-500" /> Relatório de Lucratividade
-                    </h2>
-                    {profitData.productsProfitDetails.length > 0 && (
+          {/* RELATÓRIO DE LUCRATIVIDADE */}
+          <section className="bg-white p-5 sm:p-6 rounded-xl border border-slate-200 no-print-commissions">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5">
+              <div>
+                <h2 className="text-base font-semibold text-slate-900">Lucratividade por produto</h2>
+                <p className="text-xs text-slate-500 mt-0.5 no-print">Custos, receitas e margem real no período selecionado.</p>
+              </div>
+              {profitData.productsProfitDetails.length > 0 && (
                         <button 
                             onClick={() => {
                                 const printWindow = window.open('', '', 'width=800,height=1000');
@@ -709,173 +707,141 @@ const AdminDashboard: React.FC<Props> = ({ orders, products, settings, storeId, 
                                     printWindow.document.close();
                                 }
                             }}
-                            className="flex items-center gap-2 px-4 py-2 bg-emerald-50 text-emerald-600 border border-emerald-100 rounded-xl font-black text-[10px] uppercase tracking-widest hover:bg-emerald-100 transition-all no-print"
+                            className="min-h-[38px] inline-flex items-center gap-2 px-3.5 py-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 rounded-lg font-medium text-xs transition-colors no-print self-start sm:self-auto"
                         >
-                            <Printer size={14} /> Imprimir Relatório de Lucro
+                            <Printer size={14} /> Imprimir lucratividade
                         </button>
                     )}
                 </div>
-                <p className="text-xs text-gray-500 mb-4 no-print">Análise detalhada de custos, receitas e lucratividade real por produto.</p>
-                
-                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4 mb-6 no-print">
-                    <div className="bg-gray-50 p-4 rounded-2xl border border-gray-100 flex flex-col">
-                        <span className="text-[10px] font-black uppercase text-gray-400 tracking-widest">Faturamento Bruto</span>
-                        <span className="text-lg font-black text-gray-700 mt-1">R$ {totalSales.toFixed(2)}</span>
-                    </div>
-                    <div className="bg-amber-50/40 p-4 rounded-2xl border border-amber-100/50 flex flex-col">
-                        <span className="text-[10px] font-black uppercase text-amber-600 tracking-widest">Cashback Utilizado</span>
-                        <span className="text-lg font-black text-amber-700 mt-1">R$ {profitData.cashbackTotal.toFixed(2)}</span>
-                    </div>
-                    <div className="bg-blue-50/50 p-4 rounded-2xl border border-blue-100 flex flex-col">
-                        <span className="text-[10px] font-black uppercase text-blue-600 tracking-widest">Taxas de Cartão</span>
-                        <span className="text-lg font-black text-blue-800 mt-1">R$ {profitData.totalCardFees.toFixed(2)}</span>
-                    </div>
-                    <div className="bg-gray-50 p-4 rounded-2xl border border-gray-100 flex flex-col">
-                        <span className="text-[10px] font-black uppercase text-gray-400 tracking-widest">Custo de Aquisição</span>
-                        <span className="text-lg font-black text-gray-700 mt-1">R$ {profitData.costTotal.toFixed(2)}</span>
-                    </div>
-                    <div className="bg-emerald-50 p-4 rounded-2xl border border-emerald-100 flex flex-col">
-                        <span className="text-[10px] font-black uppercase text-emerald-600 tracking-widest">Lucro Líquido Real</span>
-                        <span className="text-lg font-black text-emerald-700 mt-1">
-                            R$ {profitData.profitTotal.toFixed(2)} <span className="text-xs font-bold text-emerald-600">({profitData.profitMarginTotal.toFixed(1)}%)</span>
-                        </span>
-                    </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 mb-5 no-print">
+                  <div className="bg-slate-50 p-3.5 rounded-lg border border-slate-200">
+                    <span className="text-xs text-slate-500 block">Faturamento bruto</span>
+                    <span className="text-base font-bold text-slate-900 tabular-nums mt-0.5 block">R$ {totalSales.toFixed(2)}</span>
+                  </div>
+                  <div className="bg-slate-50 p-3.5 rounded-lg border border-slate-200">
+                    <span className="text-xs text-slate-500 block">Cashback usado</span>
+                    <span className="text-base font-bold text-amber-700 tabular-nums mt-0.5 block">R$ {profitData.cashbackTotal.toFixed(2)}</span>
+                  </div>
+                  <div className="bg-slate-50 p-3.5 rounded-lg border border-slate-200">
+                    <span className="text-xs text-slate-500 block">Taxas de cartão</span>
+                    <span className="text-base font-bold text-slate-900 tabular-nums mt-0.5 block">R$ {profitData.totalCardFees.toFixed(2)}</span>
+                  </div>
+                  <div className="bg-slate-50 p-3.5 rounded-lg border border-slate-200">
+                    <span className="text-xs text-slate-500 block">Custo aquisição</span>
+                    <span className="text-base font-bold text-slate-900 tabular-nums mt-0.5 block">R$ {profitData.costTotal.toFixed(2)}</span>
+                  </div>
+                  <div className="bg-emerald-50/70 p-3.5 rounded-lg border border-emerald-200">
+                    <span className="text-xs text-emerald-800 block">Lucro líquido real</span>
+                    <span className="text-base font-bold text-emerald-800 tabular-nums mt-0.5 block">
+                      R$ {profitData.profitTotal.toFixed(2)} <span className="text-xs font-medium">({profitData.profitMarginTotal.toFixed(1)}%)</span>
+                    </span>
+                  </div>
                 </div>
 
-                <div className="bg-amber-50/30 border border-amber-200/50 text-amber-800 text-xs p-4 rounded-2xl mb-6 flex flex-col gap-2 no-print leading-relaxed">
-                    <div className="flex items-center gap-1.5 font-bold text-amber-900">
-                        <span className="inline-block w-2 h-2 rounded-full bg-amber-500"></span>
-                        Demonstrativo de Promoções e Fidelidade:
-                    </div>
+                <div className="bg-slate-50 border border-slate-200 text-slate-700 text-xs p-3.5 rounded-lg mb-5 space-y-1.5 no-print leading-relaxed">
+                  <p className="font-semibold text-slate-900">Notas sobre deduções e fidelidade</p>
+                  <p>
+                    Descontos de promoções, cupons e PDV totalizaram <strong className="tabular-nums text-slate-900">R$ {profitData.couponDiscountsTotal.toFixed(2)}</strong> e já foram deduzidos do faturamento bruto.
+                  </p>
+                  {profitData.manualDiscountsTotal > 0 && (
                     <p>
-                        • <strong>Descontos de Promoções/Cupons e PDV</strong>: Totalizaram <strong>R$ {profitData.couponDiscountsTotal.toFixed(2)}</strong> no período filtrado. Como os descontos reduzem o valor líquido cobrado no pedido, eles já estão deduzidos automaticamente do faturamento bruto e do lucro.
+                      Descontos manuais no PDV: <strong className="tabular-nums text-slate-900">R$ {profitData.manualDiscountsTotal.toFixed(2)}</strong>.
                     </p>
-                    {profitData.manualDiscountsTotal > 0 && (
-                      <p>
-                          • <strong>Descontos Manuais (PDV)</strong>: Totalizaram <strong>R$ {profitData.manualDiscountsTotal.toFixed(2)}</strong> em descontos concedidos manualmente no fechamento de vendas no PDV (já deduzidos do faturamento).
-                      </p>
-                    )}
+                  )}
+                  <p>
+                    Cashback utilizado: <strong className="tabular-nums text-slate-900">R$ {profitData.cashbackTotal.toFixed(2)}</strong> (deduzido do lucro líquido real).
+                  </p>
+                  {profitData.totalCardFees > 0 && (
                     <p>
-                        • <strong>Cashback</strong>: Totalizou <strong>R$ {profitData.cashbackTotal.toFixed(2)}</strong> de saldo utilizado como pagamento pelos clientes. Ele funciona como um desconto de fidelidade oferecido pela loja, sendo por isso deduzido integralmente do faturamento líquido e do Lucro Líquido Real da loja.
+                      Taxas de cartão repassadas aos clientes: <strong className="tabular-nums text-slate-900">R$ {profitData.totalCardFees.toFixed(2)}</strong>.
                     </p>
-                    {profitData.totalCardFees > 0 && (
-                      <p>
-                          • <strong>Taxas de Cartão (Débito e Crédito Parcelado)</strong>: Totalizaram <strong>R$ {profitData.totalCardFees.toFixed(2)}</strong> em taxas de maquininha repassadas aos clientes no PDV, Painel do Vendedor e Cardápios.
-                      </p>
-                    )}
-                    {profitData.rouletteDiscountsTotal > 0 && (
-                      <p>
-                          • <strong>Descontos da Roleta</strong>: Totalizaram <strong>R$ {profitData.rouletteDiscountsTotal.toFixed(2)}</strong> em descontos concedidos aos clientes que giraram a roleta no cardápio externo. Estes descontos já estão deduzidos do faturamento bruto dos pedidos.
-                      </p>
-                    )}
-                    {profitData.rouletteItemsCostTotal > 0 && (
-                      <p>
-                          • <strong>Custo de Prêmios da Roleta</strong>: Representou um custo real de <strong>R$ {profitData.rouletteItemsCostTotal.toFixed(2)}</strong> em produtos concedidos gratuitamente como brinde (reduzindo o lucro líquido real sem gerar receita).
-                      </p>
-                    )}
+                  )}
+                  {profitData.rouletteDiscountsTotal > 0 && (
+                    <p>
+                      Descontos da roleta: <strong className="tabular-nums text-slate-900">R$ {profitData.rouletteDiscountsTotal.toFixed(2)}</strong>.
+                    </p>
+                  )}
+                  {profitData.rouletteItemsCostTotal > 0 && (
+                    <p>
+                      Custo de brindes da roleta: <strong className="tabular-nums text-slate-900">R$ {profitData.rouletteItemsCostTotal.toFixed(2)}</strong>.
+                    </p>
+                  )}
                 </div>
 
                 {/* DISTRIBUIÇÃO POR MEIO DE PAGAMENTO & TAXAS */}
-                <div className="mb-6 no-print">
-                    <h3 className="text-xs font-black uppercase tracking-wider text-gray-500 mb-3 flex items-center gap-1.5">
-                        <span>💳</span> Meios de Pagamento & Taxas de Cartão
-                    </h3>
-                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
-                        <div className="bg-indigo-50/50 p-3.5 rounded-2xl border border-indigo-100 flex flex-col justify-between">
-                            <div>
-                                <span className="text-[10px] font-black uppercase text-indigo-700 tracking-wider block">Crédito</span>
-                                <span className="text-base font-black text-indigo-950 mt-0.5 block">R$ {profitData.creditTotal.toFixed(2)}</span>
-                            </div>
-                            {profitData.creditFeesTotal > 0 && (
-                                <span className="text-[10px] font-bold text-indigo-600 bg-indigo-100/60 px-2 py-0.5 rounded-lg mt-2 inline-block">
-                                    Taxas: +R$ {profitData.creditFeesTotal.toFixed(2)}
-                                </span>
-                            )}
-                        </div>
-
-                        <div className="bg-teal-50/50 p-3.5 rounded-2xl border border-teal-100 flex flex-col justify-between">
-                            <div>
-                                <span className="text-[10px] font-black uppercase text-teal-700 tracking-wider block">Débito</span>
-                                <span className="text-base font-black text-teal-950 mt-0.5 block">R$ {profitData.debitTotal.toFixed(2)}</span>
-                            </div>
-                            {profitData.debitFeesTotal > 0 && (
-                                <span className="text-[10px] font-bold text-teal-600 bg-teal-100/60 px-2 py-0.5 rounded-lg mt-2 inline-block">
-                                    Taxas: +R$ {profitData.debitFeesTotal.toFixed(2)}
-                                </span>
-                            )}
-                        </div>
-
-                        <div className="bg-cyan-50/50 p-3.5 rounded-2xl border border-cyan-100 flex flex-col justify-between">
-                            <div>
-                                <span className="text-[10px] font-black uppercase text-cyan-700 tracking-wider block">PIX</span>
-                                <span className="text-base font-black text-cyan-950 mt-0.5 block">R$ {profitData.pixTotal.toFixed(2)}</span>
-                            </div>
-                            <span className="text-[10px] font-bold text-cyan-600 bg-cyan-100/60 px-2 py-0.5 rounded-lg mt-2 inline-block">
-                                Instantâneo
-                            </span>
-                        </div>
-
-                        <div className="bg-emerald-50/50 p-3.5 rounded-2xl border border-emerald-100 flex flex-col justify-between">
-                            <div>
-                                <span className="text-[10px] font-black uppercase text-emerald-700 tracking-wider block">Dinheiro</span>
-                                <span className="text-base font-black text-emerald-950 mt-0.5 block">R$ {profitData.cashTotal.toFixed(2)}</span>
-                            </div>
-                            <span className="text-[10px] font-bold text-emerald-600 bg-emerald-100/60 px-2 py-0.5 rounded-lg mt-2 inline-block">
-                                Em Espécie
-                            </span>
-                        </div>
-
-                        <div className="bg-orange-50/50 p-3.5 rounded-2xl border border-orange-100 flex flex-col justify-between">
-                            <div>
-                                <span className="text-[10px] font-black uppercase text-orange-700 tracking-wider block">Vales / Outros</span>
-                                <span className="text-base font-black text-orange-950 mt-0.5 block">R$ {profitData.valesTotal.toFixed(2)}</span>
-                            </div>
-                            <span className="text-[10px] font-bold text-orange-600 bg-orange-100/60 px-2 py-0.5 rounded-lg mt-2 inline-block">
-                                Convênios / Tickets
-                            </span>
-                        </div>
+                <div className="mb-5 no-print">
+                  <h3 className="text-xs font-semibold text-slate-600 mb-2.5">Meios de pagamento e taxas</h3>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 bg-white border border-slate-200 rounded-lg divide-y sm:divide-y-0 divide-x divide-slate-200 overflow-hidden">
+                    <div className="p-3">
+                      <span className="text-xs text-slate-500 block">Crédito</span>
+                      <span className="text-sm font-bold text-slate-900 tabular-nums mt-0.5 block">R$ {profitData.creditTotal.toFixed(2)}</span>
+                      {profitData.creditFeesTotal > 0 && (
+                        <span className="text-xs text-slate-500 tabular-nums block mt-0.5">Taxas +R$ {profitData.creditFeesTotal.toFixed(2)}</span>
+                      )}
                     </div>
+                    <div className="p-3">
+                      <span className="text-xs text-slate-500 block">Débito</span>
+                      <span className="text-sm font-bold text-slate-900 tabular-nums mt-0.5 block">R$ {profitData.debitTotal.toFixed(2)}</span>
+                      {profitData.debitFeesTotal > 0 && (
+                        <span className="text-xs text-slate-500 tabular-nums block mt-0.5">Taxas +R$ {profitData.debitFeesTotal.toFixed(2)}</span>
+                      )}
+                    </div>
+                    <div className="p-3">
+                      <span className="text-xs text-slate-500 block">PIX</span>
+                      <span className="text-sm font-bold text-slate-900 tabular-nums mt-0.5 block">R$ {profitData.pixTotal.toFixed(2)}</span>
+                      <span className="text-xs text-slate-400 block mt-0.5">Instantâneo</span>
+                    </div>
+                    <div className="p-3">
+                      <span className="text-xs text-slate-500 block">Dinheiro</span>
+                      <span className="text-sm font-bold text-slate-900 tabular-nums mt-0.5 block">R$ {profitData.cashTotal.toFixed(2)}</span>
+                      <span className="text-xs text-slate-400 block mt-0.5">Em espécie</span>
+                    </div>
+                    <div className="p-3">
+                      <span className="text-xs text-slate-500 block">Vales / Outros</span>
+                      <span className="text-sm font-bold text-slate-900 tabular-nums mt-0.5 block">R$ {profitData.valesTotal.toFixed(2)}</span>
+                      <span className="text-xs text-slate-400 block mt-0.5">Convênios</span>
+                    </div>
+                  </div>
                 </div>
 
-                <div className="overflow-x-auto max-h-[400px] overflow-y-auto custom-scrollbar print:h-auto print:max-h-none print:overflow-visible">
-                    <table className="w-full text-left border-collapse relative print:static">
-                        <thead className="sticky top-0 z-10 bg-white print:static">
-                            <tr className="border-b border-gray-100">
-                                <th className="pb-4 pt-2 text-[10px] font-black uppercase tracking-widest text-gray-400 bg-white">Produto</th>
-                                <th className="pb-4 pt-2 text-[10px] font-black uppercase tracking-widest text-gray-400 text-right bg-white">Qtd Vendida</th>
-                                <th className="pb-4 pt-2 text-[10px] font-black uppercase tracking-widest text-gray-400 text-right bg-white">Receita</th>
-                                <th className="pb-4 pt-2 text-[10px] font-black uppercase tracking-widest text-gray-400 text-right bg-white">Custo Total</th>
-                                <th className="pb-4 pt-2 text-[10px] font-black uppercase tracking-widest text-gray-400 text-right bg-white">Lucro Líquido</th>
-                                <th className="pb-4 pt-2 text-[10px] font-black uppercase tracking-widest text-gray-400 text-right bg-white">Margem</th>
-                            </tr>
-                        </thead>
-                        <tbody className="divide-y divide-gray-50">
-                            {profitData.productsProfitDetails.map((item, index) => (
-                                <tr key={index} className="hover:bg-gray-50/50 transition-colors">
-                                    <td className="py-4 text-sm font-bold text-gray-800">
-                                        {item.name}
-                                        <div className="text-[10px] text-gray-400 font-normal">{item.category}</div>
-                                    </td>
-                                    <td className="py-4 text-sm font-semibold text-gray-600 text-right">{item.quantity}</td>
-                                    <td className="py-4 text-sm font-semibold text-gray-700 text-right">R$ {item.revenue.toFixed(2)}</td>
-                                    <td className="py-4 text-sm font-semibold text-gray-500 text-right">R$ {item.cost.toFixed(2)}</td>
-                                    <td className="py-4 text-sm font-black text-emerald-600 text-right">R$ {item.profit.toFixed(2)}</td>
-                                    <td className="py-4 text-sm text-right">
-                                        <span className="inline-block px-2.5 py-1 bg-emerald-50 text-emerald-700 rounded-lg text-xs font-bold">
-                                            {item.margin.toFixed(1)}%
-                                        </span>
-                                    </td>
-                                </tr>
-                            ))}
-                            {profitData.productsProfitDetails.length === 0 && (
-                                <tr>
-                                    <td colSpan={6} className="py-8 text-center text-sm font-bold text-gray-400">
-                                        Nenhuma venda com precificação disponível neste período.
-                                    </td>
-                                </tr>
-                            )}
-                        </tbody>
-                    </table>
+                <div className="overflow-x-auto max-h-[400px] overflow-y-auto custom-scrollbar print:h-auto print:max-h-none print:overflow-visible -mx-5 px-5 sm:mx-0 sm:px-0">
+                  <table className="w-full text-left border-collapse relative print:static min-w-[560px]">
+                    <thead className="sticky top-0 z-10 bg-white print:static">
+                      <tr className="border-b border-slate-200">
+                        <th className="pb-3 pt-1 text-xs font-medium text-slate-500 bg-white">Produto</th>
+                        <th className="pb-3 pt-1 text-xs font-medium text-slate-500 text-right bg-white">Qtd</th>
+                        <th className="pb-3 pt-1 text-xs font-medium text-slate-500 text-right bg-white">Receita</th>
+                        <th className="pb-3 pt-1 text-xs font-medium text-slate-500 text-right bg-white">Custo</th>
+                        <th className="pb-3 pt-1 text-xs font-medium text-slate-500 text-right bg-white">Lucro</th>
+                        <th className="pb-3 pt-1 text-xs font-medium text-slate-500 text-right bg-white">Margem</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {profitData.productsProfitDetails.map((item, index) => (
+                        <tr key={index} className="hover:bg-slate-50/70 transition-colors">
+                          <td className="py-3 pr-3 text-sm font-medium text-slate-900">
+                            {item.name}
+                            <div className="text-xs text-slate-500 font-normal">{item.category}</div>
+                          </td>
+                          <td className="py-3 px-2 text-sm text-slate-700 text-right tabular-nums">{item.quantity}</td>
+                          <td className="py-3 px-2 text-sm text-slate-700 text-right tabular-nums">R$ {item.revenue.toFixed(2)}</td>
+                          <td className="py-3 px-2 text-sm text-slate-500 text-right tabular-nums">R$ {item.cost.toFixed(2)}</td>
+                          <td className="py-3 px-2 text-sm font-semibold text-emerald-700 text-right tabular-nums">R$ {item.profit.toFixed(2)}</td>
+                          <td className="py-3 pl-2 text-sm font-medium text-emerald-700 text-right tabular-nums">
+                            {item.margin.toFixed(1)}%
+                          </td>
+                        </tr>
+                      ))}
+                      {profitData.productsProfitDetails.length === 0 && (
+                        <tr>
+                          <td colSpan={6} className="py-8 text-center text-sm text-slate-500">
+                            Nenhuma venda com precificação disponível neste período.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
                 </div>
             </section>
 
@@ -897,107 +863,126 @@ const AdminDashboard: React.FC<Props> = ({ orders, products, settings, storeId, 
                 }
               `}
             </style>
-            <section className={`bg-white p-8 rounded-[3rem] shadow-sm border border-gray-100 ${commissions.length > 0 ? '' : 'no-print'}`}>
-                <div className="flex items-center justify-between mb-6">
-                    <h2 className="text-xl font-bold text-gray-800 flex items-center gap-2">
-                        <UserRound className="text-secondary" /> Comissões de Atendentes
-                    </h2>
-                    {commissions.length > 0 && (
-                        <button 
-                            onClick={() => {
-                                setIsPrintingCommissionsOnly(true);
-                                setTimeout(() => {
-                                    window.print();
-                                    setIsPrintingCommissionsOnly(false);
-                                }, 100);
-                            }} 
-                            className="flex items-center gap-2 px-4 py-2 bg-secondary/10 text-secondary rounded-xl font-black text-[10px] uppercase tracking-widest hover:bg-secondary/20 transition-all no-print"
-                        >
-                            <Printer size={14} /> Imprimir Comissões
-                        </button>
+            <section className={`bg-white p-5 sm:p-6 rounded-xl border border-slate-200 ${commissions.length > 0 ? '' : 'no-print'}`}>
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+                <div>
+                  <h2 className="text-base font-semibold text-slate-900">Comissões da equipe</h2>
+                  <p className="text-xs text-slate-500 mt-0.5 no-print">Valores acumulados desde o último pagamento.</p>
+                </div>
+                {commissions.length > 0 && (
+                  <button
+                    onClick={() => {
+                      setIsPrintingCommissionsOnly(true);
+                      setTimeout(() => {
+                        window.print();
+                        setIsPrintingCommissionsOnly(false);
+                      }, 100);
+                    }}
+                    className="min-h-[38px] inline-flex items-center gap-2 px-3.5 py-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 rounded-lg font-medium text-xs transition-colors no-print self-start sm:self-auto"
+                  >
+                    <Printer size={14} /> Imprimir comissões
+                  </button>
+                )}
+              </div>
+              <div className="overflow-x-auto print:overflow-visible -mx-5 px-5 sm:mx-0 sm:px-0">
+                <table className="w-full text-left border-collapse print:static min-w-[480px]">
+                  <thead>
+                    <tr className="border-b border-slate-200">
+                      <th className="pb-3 text-xs font-medium text-slate-500">Colaborador</th>
+                      <th className="pb-3 text-xs font-medium text-slate-500 text-right">Regra</th>
+                      <th className="pb-3 text-xs font-medium text-slate-500 text-right">Base</th>
+                      <th className="pb-3 text-xs font-medium text-slate-500 text-right">Comissão</th>
+                      <th className="pb-3 text-xs font-medium text-slate-500 text-right no-print">Ação</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {commissions.map((item, index) => (
+                      <tr key={index} className="hover:bg-slate-50/70 transition-colors">
+                        <td className="py-3 text-sm font-medium text-slate-900">{item.name}</td>
+                        <td className="py-3 text-sm text-slate-500 text-right tabular-nums">{item.rate > 0 ? `${item.rate}%` : 'Taxa fixa'}</td>
+                        <td className="py-3 text-sm text-slate-700 text-right tabular-nums">
+                          {new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(item.totalSales)}
+                        </td>
+                        <td className="py-3 text-sm font-semibold text-emerald-700 text-right tabular-nums">
+                          {new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(item.commissionValue)}
+                        </td>
+                        <td className="py-3 text-right no-print">
+                          {item.commissionValue > 0 && onSave && (
+                            <button
+                              onClick={() => handlePayCommission(item.staffId, item.name)}
+                              className="min-h-[34px] px-3 py-1 bg-white border border-emerald-200 text-emerald-700 hover:bg-emerald-50 font-medium text-xs rounded-lg transition-colors"
+                            >
+                              Pagar
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                    {commissions.length === 0 && (
+                      <tr>
+                        <td colSpan={5} className="py-8 text-center text-sm text-slate-500">
+                          Nenhuma comissão registrada neste período.
+                        </td>
+                      </tr>
                     )}
-                </div>
-                <p className="text-xs text-gray-500 mb-4 no-print">Baseado em todos os pedidos lançados pelo atendente no período selecionado.</p>
-                <div className="overflow-x-auto print:overflow-visible">
-                    <table className="w-full text-left border-collapse print:static">
-                        <thead>
-                            <tr className="border-b border-gray-100">
-                                <th className="pb-4 text-[10px] font-black uppercase tracking-widest text-gray-400">Atendente</th>
-                                <th className="pb-4 text-[10px] font-black uppercase tracking-widest text-gray-400 text-right">Taxa (%)</th>
-                                <th className="pb-4 text-[10px] font-black uppercase tracking-widest text-gray-400 text-right">Total Vendas</th>
-                                <th className="pb-4 text-[10px] font-black uppercase tracking-widest text-gray-400 text-right">Comissão</th>
-                                <th className="pb-4 text-[10px] font-black uppercase tracking-widest text-gray-400 text-right no-print">Ações</th>
-                            </tr>
-                        </thead>
-                        <tbody className="divide-y divide-gray-50">
-                            {commissions.map((item, index) => (
-                                <tr key={index} className="hover:bg-gray-50/50 transition-colors">
-                                    <td className="py-4 text-sm font-bold text-gray-800">{item.name}</td>
-                                    <td className="py-4 text-sm font-bold text-gray-500 text-right">{item.rate > 0 ? `${item.rate}%` : 'Taxa Fixa'}</td>
-                                    <td className="py-4 text-sm font-black text-primary text-right">
-                                        {new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(item.totalSales)}
-                                    </td>
-                                    <td className="py-4 text-sm font-black text-green-600 text-right">
-                                        {new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(item.commissionValue)}
-                                    </td>
-                                    <td className="py-4 text-right no-print">
-                                      {item.commissionValue > 0 && onSave && (
-                                        <button 
-                                          onClick={() => handlePayCommission(item.staffId, item.name)}
-                                          className="px-3 py-1.5 bg-green-100 text-green-700 hover:bg-green-200 font-bold text-xs rounded-xl transition-colors"
-                                        >
-                                          PAGAR
-                                        </button>
-                                      )}
-                                    </td>
-                                </tr>
-                            ))}
-                            {commissions.length === 0 && (
-                                <tr>
-                                    <td colSpan={5} className="py-8 text-center text-sm font-bold text-gray-400">
-                                        Nenhuma comissão registrada para este período.
-                                    </td>
-                                </tr>
-                            )}
-                        </tbody>
-                    </table>
-                </div>
+                  </tbody>
+                </table>
+              </div>
             </section>
         </div>
 
-        <div className="lg:col-span-4 space-y-8 no-print">
-            {/* DIVULGAÇÃO (SUMIR NA IMPRESSÃO) */}
-            <section className="bg-primary text-white p-8 rounded-[3rem] shadow-xl relative overflow-hidden print:hidden">
-                <div className="absolute -top-10 -right-10 w-32 h-32 bg-secondary opacity-20 rounded-full blur-3xl"></div>
-                <h2 className="text-xl font-brand font-bold mb-2 flex items-center gap-2">
-                    <Smartphone className="text-secondary" /> Seu App na Mão
-                </h2>
-                <p className="text-white/60 text-xs mb-6 font-medium leading-relaxed">
-                    Divulgue seu cardápio para os clientes instalarem o WebApp da sua unidade.
+        <div className="lg:col-span-4 space-y-6 no-print">
+          {/* DIVULGAÇÃO & QR CODE */}
+          <section className="bg-white p-5 sm:p-6 rounded-xl border border-slate-200 print:hidden">
+            <div className="flex items-start gap-3 mb-4">
+              <div className="w-9 h-9 rounded-lg bg-slate-100 text-slate-700 flex items-center justify-center shrink-0">
+                <Smartphone size={18} />
+              </div>
+              <div>
+                <h2 className="text-base font-semibold text-slate-900">Cardápio digital</h2>
+                <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">
+                  Compartilhe links ou imprima o QR Code da sua loja.
                 </p>
+              </div>
+            </div>
 
-                <div className="bg-white p-6 rounded-[2.5rem] flex flex-col items-center mb-6 shadow-2xl relative">
-                    <div className="flex gap-2 w-full mb-4">
-                       <button onClick={() => setQrMode('geral')} className={`flex-1 text-[9px] font-bold py-2 rounded-xl transition-all ${qrMode === 'geral' ? 'bg-primary text-white shadow' : 'bg-gray-100 text-gray-500'}`}>Geral</button>
-                       {(settings.isTableOrderActive !== false || settings.isCommandOrderActive !== false) && (
-                         <button onClick={() => setQrMode('local')} className={`flex-1 text-[9px] font-bold py-2 rounded-xl transition-all ${qrMode === 'local' ? 'bg-primary text-white shadow' : 'bg-gray-100 text-gray-500'}`}>Interno</button>
-                       )}
-                       <button onClick={() => setQrMode('externo')} className={`flex-1 text-[9px] font-bold py-2 rounded-xl transition-all ${qrMode === 'externo' ? 'bg-primary text-white shadow' : 'bg-gray-100 text-gray-500'}`}>Externo</button>
-                    </div>
+            <div className="flex flex-col items-center mb-4">
+              <div className="inline-flex w-full bg-slate-100 p-1 rounded-lg border border-slate-200 mb-4">
+                <button
+                  onClick={() => setQrMode('geral')}
+                  className={`flex-1 min-h-[34px] text-xs font-medium py-1.5 rounded-md transition-colors ${qrMode === 'geral' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}
+                >
+                  Geral
+                </button>
+                {(settings.isTableOrderActive !== false || settings.isCommandOrderActive !== false) && (
+                  <button
+                    onClick={() => setQrMode('local')}
+                    className={`flex-1 min-h-[34px] text-xs font-medium py-1.5 rounded-md transition-colors ${qrMode === 'local' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}
+                  >
+                    Interno
+                  </button>
+                )}
+                <button
+                  onClick={() => setQrMode('externo')}
+                  className={`flex-1 min-h-[34px] text-xs font-medium py-1.5 rounded-md transition-colors ${qrMode === 'externo' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}
+                >
+                  Externo
+                </button>
+              </div>
 
-                    <div className="bg-slate-50 p-4 rounded-3xl border border-slate-100 mb-4" id="print-qr-target">
-                        <img 
-                          src={`https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=${encodeURIComponent(`${window.location.origin}/#/cardapio${lojaParam}${qrMode === 'local' ? '&modo=local' : qrMode === 'externo' ? '&modo=externo' : ''}`)}`} 
-                          alt={`QR Code ${qrMode}`}
-                          className="w-36 h-36"
-                        />
-                    </div>
-                    <p className="text-[9px] font-black text-slate-400 uppercase tracking-widest text-center mb-4">
-                        QR Code {qrMode === 'geral' ? 'Completo' : qrMode === 'local' ? 'Atendimento Local' : 'para Delivery/Retirada'}
-                    </p>
-                    
-                    <button 
-                        onClick={() => {
+              <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200 mb-3" id="print-qr-target">
+                <img
+                  src={`https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=${encodeURIComponent(`${window.location.origin}/#/cardapio${lojaParam}${qrMode === 'local' ? '&modo=local' : qrMode === 'externo' ? '&modo=externo' : ''}`)}`}
+                  alt={`QR Code ${qrMode}`}
+                  className="w-36 h-36"
+                />
+              </div>
+              <p className="text-xs text-slate-500 text-center mb-3">
+                QR Code · {qrMode === 'geral' ? 'Completo' : qrMode === 'local' ? 'Atendimento local' : 'Delivery e retirada'}
+              </p>
+
+              <button
+                onClick={() => {
                             const params = qrMode === 'local' ? '&modo=local' : qrMode === 'externo' ? '&modo=externo' : '';
                             const finalUrl = `${window.location.origin}/#/cardapio${lojaParam}${params.replace('&', '%26')}`;
                             const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=500x500&data=${encodeURIComponent(finalUrl)}`;
@@ -1026,64 +1011,60 @@ const AdminDashboard: React.FC<Props> = ({ orders, products, settings, storeId, 
                                 printWindow.document.close();
                             }
                         }}
-                        className="flex items-center justify-center gap-2 w-full py-3 bg-secondary/10 text-secondary rounded-xl font-bold hover:bg-secondary/20 transition-colors"
+                        className="w-full min-h-[40px] flex items-center justify-center gap-2 py-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-800 rounded-lg font-medium text-xs transition-colors"
                     >
-                        <Printer size={16} /> Imprimir QR Code
+                        <Printer size={15} /> Imprimir QR Code
                     </button>
                 </div>
 
-                <div className="space-y-3">
-                    <button 
-                        onClick={() => handleCopyLink('geral')}
-                        className="w-full flex items-center justify-between p-4 bg-white/10 hover:bg-white/20 rounded-2xl border border-white/10 transition-all group"
+                <div className="space-y-2 pt-3 border-t border-slate-100">
+                  <button
+                    onClick={() => handleCopyLink('geral')}
+                    className="w-full min-h-[42px] flex items-center justify-between px-3.5 py-2.5 bg-slate-50 hover:bg-slate-100 rounded-lg border border-slate-200 transition-colors text-left"
+                  >
+                    <span className="flex items-center gap-2.5 text-xs font-medium text-slate-700">
+                      {copiedLink === 'geral' ? <Check size={15} className="text-emerald-600" /> : <Copy size={15} className="text-slate-500" />}
+                      {copiedLink === 'geral' ? 'Link geral copiado' : 'Copiar link geral'}
+                    </span>
+                    <ChevronDown size={14} className="-rotate-90 text-slate-400" />
+                  </button>
+                  {(settings.isTableOrderActive !== false || settings.isCommandOrderActive !== false) && (
+                    <button
+                      onClick={() => handleCopyLink('local', '&modo=local')}
+                      className="w-full min-h-[42px] flex items-center justify-between px-3.5 py-2.5 bg-slate-50 hover:bg-slate-100 rounded-lg border border-slate-200 transition-colors text-left"
                     >
-                        <div className="flex items-center gap-3">
-                            {copiedLink === 'geral' ? <Check size={18} className="text-green-400" /> : <Copy size={18} className="text-secondary" />}
-                            <span className="text-xs font-bold">{copiedLink === 'geral' ? 'Copiado!' : 'Copiar Link Geral (Todos os tipos)'}</span>
-                        </div>
-                        {copiedLink !== 'geral' && <ChevronDown size={16} className="-rotate-90 opacity-20" />}
+                      <span className="flex items-center gap-2.5 text-xs font-medium text-slate-700">
+                        {copiedLink === 'local' ? <Check size={15} className="text-emerald-600" /> : <Copy size={15} className="text-slate-500" />}
+                        {copiedLink === 'local'
+                          ? 'Link local copiado'
+                          : settings.isTableOrderActive !== false && settings.isCommandOrderActive !== false
+                            ? 'Copiar link local (mesas/comandas)'
+                            : settings.isTableOrderActive !== false
+                              ? 'Copiar link local (mesas)'
+                              : 'Copiar link local (comandas)'}
+                      </span>
+                      <ChevronDown size={14} className="-rotate-90 text-slate-400" />
                     </button>
-                    {(settings.isTableOrderActive !== false || settings.isCommandOrderActive !== false) && (
-                      <button 
-                          onClick={() => handleCopyLink('local', '&modo=local')}
-                          className="w-full flex items-center justify-between p-4 bg-white/10 hover:bg-white/20 rounded-2xl border border-white/10 transition-all group"
-                      >
-                          <div className="flex items-center gap-3">
-                              {copiedLink === 'local' ? <Check size={18} className="text-green-400" /> : <Copy size={18} className="text-secondary" />}
-                              <span className="text-xs font-bold">
-                                {copiedLink === 'local'
-                                  ? 'Copiado!'
-                                  : settings.isTableOrderActive !== false && settings.isCommandOrderActive !== false
-                                    ? 'Copiar Link Atendimento Local (Mesas/Comandas)'
-                                    : settings.isTableOrderActive !== false
-                                      ? 'Copiar Link Atendimento Local (Mesas)'
-                                      : 'Copiar Link Atendimento Local (Comandas)'}
-                              </span>
-                          </div>
-                          {copiedLink !== 'local' && <ChevronDown size={16} className="-rotate-90 opacity-20" />}
-                      </button>
-                    )}
-                    <button 
-                        onClick={() => handleCopyLink('externo', '&modo=externo')}
-                        className="w-full flex items-center justify-between p-4 bg-white/10 hover:bg-white/20 rounded-2xl border border-white/10 transition-all group"
-                    >
-                        <div className="flex items-center gap-3">
-                            {copiedLink === 'externo' ? <Check size={18} className="text-green-400" /> : <Copy size={18} className="text-secondary" />}
-                            <span className="text-xs font-bold">{copiedLink === 'externo' ? 'Copiado!' : 'Copiar Link Externo (Entrega/Retirada)'}</span>
-                        </div>
-                        {copiedLink !== 'externo' && <ChevronDown size={16} className="-rotate-90 opacity-20" />}
-                    </button>
-                    <a 
-                      href={`/#/cardapio${lojaParam}`} 
-                      target="_blank" 
-                      rel="noreferrer" 
-                      className="w-full flex items-center justify-between p-4 bg-secondary text-primary rounded-2xl font-bold transition-all shadow-lg active:scale-95"
-                    >
-                        <div className="flex items-center gap-3">
-                            <ExternalLink size={18} />
-                            <span className="text-xs uppercase tracking-wider font-black">Ver Cardápio Online</span>
-                        </div>
-                    </a>
+                  )}
+                  <button
+                    onClick={() => handleCopyLink('externo', '&modo=externo')}
+                    className="w-full min-h-[42px] flex items-center justify-between px-3.5 py-2.5 bg-slate-50 hover:bg-slate-100 rounded-lg border border-slate-200 transition-colors text-left"
+                  >
+                    <span className="flex items-center gap-2.5 text-xs font-medium text-slate-700">
+                      {copiedLink === 'externo' ? <Check size={15} className="text-emerald-600" /> : <Copy size={15} className="text-slate-500" />}
+                      {copiedLink === 'externo' ? 'Link externo copiado' : 'Copiar link delivery/retirada'}
+                    </span>
+                    <ChevronDown size={14} className="-rotate-90 text-slate-400" />
+                  </button>
+                  <a
+                    href={`/#/cardapio${lojaParam}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="w-full min-h-[44px] flex items-center justify-center gap-2 px-4 py-2.5 bg-slate-900 hover:bg-slate-800 text-white rounded-lg font-medium text-xs transition-colors mt-1"
+                  >
+                    <ExternalLink size={15} />
+                    <span>Abrir cardápio online</span>
+                  </a>
                 </div>
             </section>
         </div>
@@ -1092,35 +1073,38 @@ const AdminDashboard: React.FC<Props> = ({ orders, products, settings, storeId, 
   );
 };
 
-const StatCard = ({ icon, label, value, color }: any) => (
-    <div className={`${color} p-6 rounded-[2.5rem] flex items-center gap-5 border border-white/50 shadow-sm hover:shadow-lg transition-all print:border-gray-200 print:shadow-none print:bg-transparent`}>
-        <div className="p-4 bg-white rounded-3xl shadow-sm border border-gray-50">{icon}</div>
-        <div>
-            <p className="text-[10px] font-black uppercase text-gray-400 tracking-widest leading-none mb-1">{label}</p>
-            <p className="text-xl font-black text-gray-800">{value}</p>
-        </div>
-    </div>
+const StatCard = ({ label, value, sub, accent = 'text-slate-900' }: { label: string; value: string; sub?: string; accent?: string }) => (
+  <div className="p-4 sm:p-5 flex flex-col justify-between">
+    <p className="text-xs text-slate-500 font-medium">{label}</p>
+    <p className={`text-lg sm:text-xl font-bold tabular-nums tracking-tight mt-1 ${accent}`}>{value}</p>
+    {sub && <p className="text-xs text-slate-500 tabular-nums mt-0.5">{sub}</p>}
+  </div>
 );
 
-const OpPanelLink = ({ to, label, icon, color }: any) => {
-    let type = '';
-    if (to.startsWith('/pdv')) type = 'pdv';
-    else if (to.startsWith('/atendimento')) type = 'atendente';
-    else if (to.startsWith('/entregas')) type = 'entregador';
-    else if (to.startsWith('/cozinha')) type = 'cozinha';
-    else if (to.startsWith('/tv')) type = 'tv';
-    else if (to.startsWith('/cardapio')) type = 'cardapio';
+const OpPanelLink = ({ to, label, icon }: { to: string; label: string; icon: React.ReactNode }) => {
+  let type = '';
+  if (to.startsWith('/pdv')) type = 'pdv';
+  else if (to.startsWith('/atendimento')) type = 'atendente';
+  else if (to.startsWith('/entregas')) type = 'entregador';
+  else if (to.startsWith('/cozinha')) type = 'cozinha';
+  else if (to.startsWith('/tv')) type = 'tv';
+  else if (to.startsWith('/cardapio')) type = 'cardapio';
 
-    const qIdx = to.indexOf('?');
-    const queryStr = qIdx !== -1 ? to.slice(qIdx + 1) : '';
-    const searchPrefix = type ? `/?type=${type}${queryStr ? `&${queryStr}` : ''}` : '';
+  const qIdx = to.indexOf('?');
+  const queryStr = qIdx !== -1 ? to.slice(qIdx + 1) : '';
+  const searchPrefix = type ? `/?type=${type}${queryStr ? `&${queryStr}` : ''}` : '';
 
-    return (
-        <a href={`${searchPrefix}#${to}`} target="_blank" rel="noreferrer" className={`p-6 rounded-[2.5rem] flex flex-col items-center gap-3 border transition-all active:scale-95 ${color} shadow-sm hover:shadow-xl group`}>
-            <div className="p-3 bg-white rounded-2xl shadow-sm transition-transform group-hover:scale-110">{icon}</div>
-            <span className="text-xs font-black uppercase tracking-widest">{label}</span>
-        </a>
-    );
+  return (
+    <a
+      href={`${searchPrefix}#${to}`}
+      target="_blank"
+      rel="noreferrer"
+      className="min-h-[72px] p-3 rounded-xl flex flex-col items-center justify-center gap-1.5 border border-slate-200 bg-white hover:bg-slate-50 hover:border-slate-300 text-slate-700 hover:text-slate-900 transition-colors text-center"
+    >
+      <span className="text-slate-600">{icon}</span>
+      <span className="text-xs font-medium leading-tight">{label}</span>
+    </a>
+  );
 };
 
 const generateChartData = (orders: Order[]) => {

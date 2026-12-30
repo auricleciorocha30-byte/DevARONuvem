@@ -40,7 +40,10 @@ import {
   CreditCard,
   Calendar,
   QrCode,
-  AlertTriangle
+  AlertTriangle,
+  LayoutGrid,
+  List,
+  ExternalLink
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { auth, googleProvider, signInWithPopup, onAuthStateChanged, signOut, User } from '../lib/firebase';
@@ -177,6 +180,8 @@ export default function SuperAdminPanel() {
       reader.readAsText(file);
   };
   const [searchTerm, setSearchTerm] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'blocked'>('all');
+  const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
   const [showModal, setShowModal] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [isCleaning, setIsCleaning] = useState(false);
@@ -1089,49 +1094,69 @@ export default function SuperAdminPanel() {
     setTimeout(() => setCopiedId(null), 2000);
   };
 
-  const filteredStores = stores.filter(s => 
-    s.name.toLowerCase().includes(searchTerm.toLowerCase()) || 
-    s.slug.toLowerCase().includes(searchTerm.toLowerCase())
+  const storeMetrics = stores.reduce(
+    (acc, s) => {
+      const bs = getStoreBillingStatus(s.settings, s.isActive);
+      const locked = !s.isActive || bs.isBlockedByBilling;
+      acc.total += 1;
+      if (locked) acc.blocked += 1;
+      else acc.active += 1;
+      acc.orders += Number(storeOrdersCount[s.id] || 0);
+      return acc;
+    },
+    { total: 0, active: 0, blocked: 0, orders: 0 }
   );
+
+  const filteredStores = stores.filter((s) => {
+    const q = searchTerm.trim().toLowerCase();
+    const matchesSearch =
+      !q || s.name.toLowerCase().includes(q) || s.slug.toLowerCase().includes(q);
+    if (!matchesSearch) return false;
+    if (statusFilter === 'all') return true;
+    const bs = getStoreBillingStatus(s.settings, s.isActive);
+    const locked = !s.isActive || bs.isBlockedByBilling;
+    return statusFilter === 'blocked' ? locked : !locked;
+  });
 
   if (isAuthenticating) {
     return (
-      <div className="min-h-screen bg-[#F0F2F5] flex items-center justify-center">
-        <Loader2 className="animate-spin text-primary" size={48} />
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center">
+        <Loader2 className="animate-spin text-slate-900" size={32} />
       </div>
     );
   }
 
   if (!isLoggedIn) {
     return (
-      <div className="min-h-screen bg-[#F0F2F5] flex items-center justify-center p-6 text-zinc-900">
-        <div className="bg-white p-10 rounded-[3rem] shadow-2xl max-w-md w-full animate-scale-up border border-slate-100">
-          <div className="flex justify-center mb-8">
-            <div className="p-5 bg-secondary rounded-3xl text-primary shadow-inner">
-              <ShieldCheck size={48} />
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4 sm:p-6 text-slate-900">
+        <div className="bg-white p-8 sm:p-10 rounded-2xl border border-slate-200 shadow-sm max-w-md w-full animate-scale-up">
+          <div className="flex items-center gap-3 mb-8">
+            <div className="w-11 h-11 bg-slate-900 rounded-xl flex items-center justify-center text-white shrink-0">
+              <ShieldCheck size={22} />
+            </div>
+            <div>
+              <h1 className="text-xl font-bold text-slate-900 tracking-tight leading-tight">Painel Master</h1>
+              <p className="text-xs text-slate-500">Administração de lojas</p>
             </div>
           </div>
-          <h1 className="text-3xl font-brand font-bold text-center text-slate-800 mb-2">Master Control</h1>
-          <p className="text-center text-slate-500 font-medium mb-8">Acesso restrito ao administrador do sistema via Google</p>
-          
-          <div className="space-y-6">
-            <p className="text-sm text-center text-slate-400">
-              Para acessar o ecossistema, faça login com um dos e-mails autorizados.
-            </p>
-            
-            {loginError && <p className="text-red-500 text-sm font-bold text-center bg-red-50 py-3 rounded-xl">{loginError}</p>}
-            
-            <button 
-              onClick={handleGoogleLogin}
-              className="w-full py-5 bg-[#001F3F] text-white rounded-[1.8rem] font-bold shadow-xl hover:bg-black transition-all flex items-center justify-center gap-3 mt-4"
-            >
-              <LogIn size={20} /> Entrar com Google
-            </button>
-            
-            <div className="pt-4 text-center">
-              <p className="text-[10px] text-slate-300 uppercase tracking-tighter">Powered by DevARO Ecosystem</p>
+
+          <p className="text-sm text-slate-600 leading-relaxed mb-6">
+            Entre com sua conta Google autorizada para gerenciar as unidades, assinaturas e configurações globais.
+          </p>
+
+          {loginError && (
+            <div className="mb-5 p-3.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-sm font-medium flex items-start gap-2.5">
+              <AlertTriangle size={18} className="shrink-0 mt-0.5" />
+              <span>{loginError}</span>
             </div>
-          </div>
+          )}
+
+          <button
+            onClick={handleGoogleLogin}
+            className="w-full min-h-[48px] px-5 py-3 bg-slate-900 hover:bg-slate-800 text-white rounded-xl font-semibold text-sm transition-colors flex items-center justify-center gap-2.5"
+          >
+            <LogIn size={18} /> Entrar com Google
+          </button>
         </div>
       </div>
     );
@@ -1139,34 +1164,86 @@ export default function SuperAdminPanel() {
 
   if (isManagingContent && editingStore) {
     return (
-      <div className="min-h-screen bg-[#F0F2F5] p-6 text-zinc-900">
-        <div className="max-w-6xl mx-auto space-y-8">
-           <button onClick={() => {
-               setIsManagingContent(false);
-               (supabase as any).disconnectStore();
-           }} className="flex items-center gap-2 text-slate-500 font-bold hover:text-primary transition-all">
-             <ChevronLeft /> Voltar para Lojas
-           </button>
+      <div className="min-h-screen bg-slate-50 text-slate-900">
+        <header className="bg-white border-b border-slate-200 sticky top-0 z-40">
+          <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-4">
+            <div className="flex items-center gap-3 min-w-0">
+              <button
+                onClick={() => {
+                  setIsManagingContent(false);
+                  (supabase as any).disconnectStore();
+                }}
+                className="min-h-[40px] min-w-[40px] -ml-2 px-2 flex items-center gap-1.5 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg text-sm font-medium transition-colors whitespace-nowrap shrink-0"
+              >
+                <ChevronLeft size={18} />
+                <span className="hidden sm:inline">Voltar</span>
+              </button>
+              <span className="text-slate-300 hidden sm:inline" aria-hidden="true">/</span>
+              <span className="font-semibold text-slate-900 truncate text-sm sm:text-base">
+                {editingStore.name}
+              </span>
+            </div>
+            <button
+              onClick={handleLogout}
+              className="min-h-[40px] px-3 text-sm font-medium text-slate-600 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors flex items-center gap-2 whitespace-nowrap shrink-0"
+            >
+              <LogOut size={16} />
+              <span className="hidden sm:inline">Sair</span>
+            </button>
+          </div>
+        </header>
 
-           <div className="bg-white rounded-[3rem] p-8 shadow-xl flex flex-col md:flex-row md:items-center justify-between border border-slate-100 gap-6">
-             <div className="flex items-center gap-6">
-               <img src={editingStore.logoUrl || undefined} className="w-20 h-20 rounded-2xl object-cover border-4 border-slate-50 shadow-sm" alt="Logo" />
-               <div>
-                 <h1 className="text-3xl font-brand font-bold text-slate-800">{editingStore.name}</h1>
-                 <p className="text-sm font-bold text-slate-400">GERENCIAMENTO DE UNIDADE</p>
-               </div>
-             </div>
-             <div className="flex bg-slate-100 p-1.5 rounded-2xl overflow-x-auto no-scrollbar">
-                <button onClick={() => setActiveSubTab('perfil')} className={`px-6 py-2.5 rounded-xl text-[10px] font-black uppercase tracking-widest whitespace-nowrap transition-all ${activeSubTab === 'perfil' ? 'bg-white shadow-sm text-primary' : 'text-slate-400'}`}>Perfil</button>
-                <button onClick={() => setActiveSubTab('equipe')} className={`px-6 py-2.5 rounded-xl text-[10px] font-black uppercase tracking-widest whitespace-nowrap transition-all ${activeSubTab === 'equipe' ? 'bg-white shadow-sm text-primary' : 'text-slate-400'}`}>Usuários/Acesso</button>
-                <button onClick={handleLogout} className="px-6 py-2.5 rounded-xl text-[10px] font-black uppercase tracking-widest whitespace-nowrap transition-all text-red-500 hover:bg-red-50">Sair</button>
-             </div>
-           </div>
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6">
+          <div className="bg-white rounded-xl p-5 sm:p-6 border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-5">
+            <div className="flex items-center gap-4 min-w-0">
+              {editingStore.logoUrl ? (
+                <img
+                  src={editingStore.logoUrl}
+                  className="w-14 h-14 rounded-xl object-cover border border-slate-200 shrink-0"
+                  alt={editingStore.name}
+                />
+              ) : (
+                <div className="w-14 h-14 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-400 shrink-0">
+                  <Store size={24} />
+                </div>
+              )}
+              <div className="min-w-0">
+                <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight truncate">
+                  {editingStore.name}
+                </h1>
+                <p className="text-xs text-slate-500 font-mono mt-0.5 truncate">
+                  /{editingStore.slug}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg overflow-x-auto no-scrollbar shrink-0">
+              <button
+                onClick={() => setActiveSubTab('perfil')}
+                className={`min-h-[40px] px-4 py-2 rounded-md text-xs sm:text-sm font-medium whitespace-nowrap transition-colors ${
+                  activeSubTab === 'perfil'
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Perfil da loja
+              </button>
+              <button
+                onClick={() => setActiveSubTab('equipe')}
+                className={`min-h-[40px] px-4 py-2 rounded-md text-xs sm:text-sm font-medium whitespace-nowrap transition-colors ${
+                  activeSubTab === 'equipe'
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Usuários e acesso
+              </button>
+            </div>
+          </div>
 
            {activeSubTab === 'perfil' ? (
-             <div className="bg-white rounded-[3rem] p-10 shadow-xl border border-slate-100 animate-scale-up">
-                <h2 className="text-xl font-bold text-slate-800 mb-8 flex items-center gap-2"><Settings className="text-secondary" /> Editar Perfil da Loja</h2>
-                <form onSubmit={handleUpdateProfile} className="space-y-6 max-w-2xl">
+             <div className="bg-white rounded-xl p-5 sm:p-8 border border-slate-200 animate-scale-up">
+                <h2 className="text-lg font-bold text-slate-900 mb-6 pb-4 border-b border-slate-100 flex items-center gap-2"><Settings size={18} className="text-slate-500" /> Editar perfil da loja</h2>
+                <form onSubmit={handleUpdateProfile} className="space-y-6 max-w-3xl">
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                         <div className="space-y-2">
                             <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-4">Nome da Loja</label>
@@ -1566,10 +1643,10 @@ export default function SuperAdminPanel() {
                 </form>
              </div>
            ) : activeSubTab === 'equipe' ? (
-             <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 animate-scale-up">
-               <div className="lg:col-span-5 bg-white rounded-[3rem] p-8 shadow-xl border border-slate-100 h-fit">
-                 <h2 className="text-xl font-bold text-slate-800 mb-8 flex items-center gap-2">
-                   <UserPlus className="text-secondary" /> Novo Acesso Administrativo
+             <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 animate-scale-up">
+               <div className="lg:col-span-5 bg-white rounded-xl p-5 sm:p-6 border border-slate-200 h-fit">
+                 <h2 className="text-base font-bold text-slate-900 mb-5 pb-3 border-b border-slate-100 flex items-center gap-2">
+                   <UserPlus size={18} className="text-slate-500" /> Novo acesso administrativo
                  </h2>
                  <form onSubmit={handleAddWaitstaff} className="space-y-6">
                     <div className="space-y-2">
@@ -1593,9 +1670,9 @@ export default function SuperAdminPanel() {
                  </form>
                </div>
 
-               <div className="lg:col-span-7 bg-white rounded-[3rem] p-8 shadow-xl border border-slate-100 min-h-[400px]">
-                 <h2 className="text-xl font-bold text-slate-800 mb-8 flex items-center gap-2">
-                    <Users className="text-secondary" /> Acessos Cadastrados
+               <div className="lg:col-span-7 bg-white rounded-xl p-5 sm:p-6 border border-slate-200 min-h-[360px]">
+                 <h2 className="text-base font-bold text-slate-900 mb-5 pb-3 border-b border-slate-100 flex items-center gap-2">
+                    <Users size={18} className="text-slate-500" /> Acessos cadastrados
                  </h2>
                  <div className="space-y-4">
                     {(storeWaitstaff || []).length === 0 ? (
@@ -1742,177 +1819,479 @@ export default function SuperAdminPanel() {
   }
 
   return (
-    <div className="min-h-screen bg-[#F0F2F5] text-slate-900 font-sans">
-      <nav className="bg-[#001F3F] text-white px-6 py-4 flex items-center justify-between sticky top-0 z-50 shadow-lg">
-        <div className="flex items-center gap-3">
-          <div className="p-2 bg-secondary rounded-xl text-primary">
-            <ShieldCheck size={24} />
+    <div className="min-h-screen bg-slate-50 text-slate-900">
+      <header className="bg-slate-900 text-white sticky top-0 z-40 border-b border-slate-800">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-14 sm:h-16 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 bg-white/10 rounded-lg flex items-center justify-center text-white shrink-0">
+              <ShieldCheck size={18} />
+            </div>
+            <span className="font-bold text-base tracking-tight whitespace-nowrap shrink-0">
+              Painel Master
+            </span>
           </div>
-          <span className="font-brand font-bold text-xl tracking-tight">Master Control <span className="text-secondary font-sans text-[10px] uppercase ml-2 bg-white/10 px-2 py-0.5 rounded">v2.4</span></span>
-        </div>
-        <div className="flex items-center gap-4">
-            <span className="hidden md:inline text-[10px] font-bold text-white/40 uppercase tracking-widest">{firebaseUser?.email}</span>
-            <button onClick={openGlobalSettings} className="flex items-center gap-2 text-white/70 hover:text-white transition-colors font-bold text-sm bg-white/5 px-4 py-2 rounded-xl">
-              <Settings size={18} /> Configurações Globais
-            </button>
-            <button onClick={handleLogout} className="flex items-center gap-2 text-white/70 hover:text-white transition-colors font-bold text-sm bg-white/5 px-4 py-2 rounded-xl">
-              <LogOut size={18} /> Sair
-            </button>
-        </div>
-      </nav>
 
-      <div className="max-w-7xl mx-auto p-6 md:p-10 space-y-10">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
-          <div>
-            <h1 className="text-4xl font-brand font-bold text-slate-800">Unidades do Ecossistema</h1>
-            <p className="text-slate-500 font-medium">Controle administrativo centralizado para todas as lojas.</p>
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+            {firebaseUser?.email && (
+              <span className="hidden lg:inline text-xs text-slate-400 truncate max-w-[200px]">
+                {firebaseUser.email}
+              </span>
+            )}
+            <button
+              onClick={openGlobalSettings}
+              className="min-h-[40px] px-3 sm:px-3.5 text-xs sm:text-sm font-medium text-slate-200 hover:text-white hover:bg-white/10 rounded-lg transition-colors flex items-center gap-2 whitespace-nowrap shrink-0"
+            >
+              <Settings size={16} />
+              <span className="hidden sm:inline">Configurações</span>
+            </button>
+            <button
+              onClick={handleLogout}
+              className="min-h-[40px] px-3 text-xs sm:text-sm font-medium text-slate-300 hover:text-white hover:bg-white/10 rounded-lg transition-colors flex items-center gap-2 whitespace-nowrap shrink-0"
+            >
+              <LogOut size={16} />
+              <span className="hidden sm:inline">Sair</span>
+            </button>
           </div>
-          <button 
+        </div>
+      </header>
+
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
+        {/* Page Heading */}
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+          <div>
+            <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">
+              Lojas cadastradas
+            </h1>
+            <p className="text-sm text-slate-500 mt-1">
+              Gerencie acessos, cobranças e manutenção de cada unidade.
+            </p>
+          </div>
+          <button
             onClick={() => setShowModal(true)}
-            className="flex items-center justify-center gap-2 px-10 py-5 bg-[#001F3F] text-white font-bold rounded-[1.5rem] shadow-2xl hover:bg-black transition-all active:scale-95 group"
+            className="min-h-[44px] px-5 py-2.5 bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold rounded-xl transition-colors flex items-center justify-center gap-2 whitespace-nowrap shrink-0"
           >
-            <Plus size={20} className="group-hover:rotate-90 transition-transform" /> Nova Loja Parceira
+            <Plus size={18} /> Nova loja
           </button>
         </div>
 
-        <div className="relative group">
-          <Search className="absolute left-6 top-1/2 -translate-y-1/2 text-slate-300" size={20} />
-          <input 
-            type="text" 
-            placeholder="Buscar por nome ou slug..." 
-            value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
-            className="w-full pl-16 pr-8 py-6 bg-white rounded-[2rem] border-none outline-none focus:ring-4 focus:ring-[#001F3F]/5 shadow-xl transition-all font-medium text-lg"
-          />
+        {/* Summary KPI Strip */}
+        <div className="bg-white rounded-xl border border-slate-200 grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 divide-x divide-slate-200 overflow-hidden">
+          <div className="p-4 sm:p-5">
+            <p className="text-xs font-medium text-slate-500">Total de lojas</p>
+            <p className="text-2xl font-bold text-slate-900 mt-1 tabular-nums">{storeMetrics.total}</p>
+          </div>
+          <div className="p-4 sm:p-5">
+            <p className="text-xs font-medium text-slate-500">Ativas</p>
+            <p className="text-2xl font-bold text-emerald-700 mt-1 tabular-nums">{storeMetrics.active}</p>
+          </div>
+          <div className="p-4 sm:p-5">
+            <p className="text-xs font-medium text-slate-500">Bloqueadas ou vencidas</p>
+            <p className="text-2xl font-bold text-red-700 mt-1 tabular-nums">{storeMetrics.blocked}</p>
+          </div>
+          <div className="p-4 sm:p-5">
+            <p className="text-xs font-medium text-slate-500">Pedidos no mês</p>
+            <p className="text-2xl font-bold text-slate-900 mt-1 tabular-nums">{storeMetrics.orders}</p>
+          </div>
         </div>
 
+        {/* Search & Controls Toolbar */}
+        <div className="flex flex-col md:flex-row md:items-center gap-3">
+          <div className="relative flex-1">
+            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" size={18} />
+            <input
+              type="text"
+              placeholder="Buscar por nome ou slug da loja..."
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              className="w-full min-h-[44px] pl-10 pr-4 py-2.5 bg-white border border-slate-200 rounded-xl text-sm text-slate-900 placeholder:text-slate-400 outline-none focus:border-slate-400 focus:ring-2 focus:ring-slate-900/5 transition-colors"
+            />
+          </div>
+
+          <div className="flex items-center justify-between sm:justify-end gap-2">
+            <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg overflow-x-auto no-scrollbar">
+              {[
+                { id: 'all', label: 'Todas' },
+                { id: 'active', label: 'Ativas' },
+                { id: 'blocked', label: 'Bloqueadas' },
+              ].map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setStatusFilter(tab.id as 'all' | 'active' | 'blocked')}
+                  className={`min-h-[36px] px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap transition-colors ${
+                    statusFilter === tab.id
+                      ? 'bg-white text-slate-900 shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="hidden sm:flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg shrink-0">
+              <button
+                type="button"
+                onClick={() => setViewMode('grid')}
+                title="Visualização em grade"
+                className={`p-2 rounded-md transition-colors ${
+                  viewMode === 'grid'
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-500 hover:text-slate-900'
+                }`}
+              >
+                <LayoutGrid size={16} />
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('list')}
+                title="Visualização em lista"
+                className={`p-2 rounded-md transition-colors ${
+                  viewMode === 'list'
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-500 hover:text-slate-900'
+                }`}
+              >
+                <List size={16} />
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Store List / Grid */}
         {loading ? (
-          <div className="py-32 flex flex-col items-center justify-center gap-4">
-            <Loader2 className="animate-spin text-[#001F3F]" size={64} />
+          <div className="bg-white rounded-xl border border-slate-200 py-24 flex flex-col items-center justify-center gap-3">
+            <Loader2 className="animate-spin text-slate-400" size={28} />
+            <p className="text-sm text-slate-500">Carregando lojas...</p>
           </div>
         ) : filteredStores.length === 0 ? (
-          <div className="py-24 text-center bg-white rounded-[4rem] border-4 border-dashed border-slate-200">
-            <p className="text-slate-400 font-bold">Nenhuma loja ativa no sistema.</p>
+          <div className="bg-white rounded-xl border border-slate-200 py-20 px-6 text-center space-y-3">
+            <div className="w-12 h-12 rounded-xl bg-slate-100 text-slate-400 flex items-center justify-center mx-auto">
+              <Store size={22} />
+            </div>
+            <p className="text-sm font-semibold text-slate-800">Nenhuma loja encontrada</p>
+            <p className="text-xs text-slate-500 max-w-sm mx-auto">
+              {searchTerm || statusFilter !== 'all'
+                ? 'Ajuste os filtros ou o termo de busca para visualizar outras unidades.'
+                : 'Cadastre a primeira loja parceira para começar.'}
+            </p>
+            {!searchTerm && statusFilter === 'all' && (
+              <button
+                onClick={() => setShowModal(true)}
+                className="mt-2 inline-flex items-center gap-2 px-4 py-2.5 bg-slate-900 text-white rounded-lg text-sm font-medium hover:bg-slate-800 transition-colors"
+              >
+                <Plus size={16} /> Nova loja
+              </button>
+            )}
+          </div>
+        ) : viewMode === 'list' ? (
+          <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50 text-xs font-medium text-slate-500">
+                    <th className="py-3 px-4">Loja</th>
+                    <th className="py-3 px-4">Status</th>
+                    <th className="py-3 px-4 text-right">Pedidos/mês</th>
+                    <th className="py-3 px-4">Assinatura</th>
+                    <th className="py-3 px-4 text-right">Ações</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-sm">
+                  {filteredStores.map((store) => {
+                    const billingStatus = getStoreBillingStatus(store.settings, store.isActive);
+                    const isCardLocked = !store.isActive || billingStatus.isBlockedByBilling;
+                    return (
+                      <tr key={store.id} className="hover:bg-slate-50/70 transition-colors">
+                        <td className="py-3.5 px-4">
+                          <div className="flex items-center gap-3 min-w-0">
+                            {store.logoUrl ? (
+                              <img
+                                src={store.logoUrl}
+                                className="w-10 h-10 rounded-lg object-cover border border-slate-200 shrink-0"
+                                alt={store.name}
+                              />
+                            ) : (
+                              <div className="w-10 h-10 rounded-lg bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-400 shrink-0">
+                                <Store size={18} />
+                              </div>
+                            )}
+                            <div className="min-w-0">
+                              <p className="font-semibold text-slate-900 truncate">{store.name}</p>
+                              <p className="text-xs font-mono text-slate-500 truncate">/{store.slug}</p>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="py-3.5 px-4 whitespace-nowrap">
+                          <span
+                            className={`text-xs font-medium ${
+                              isCardLocked ? 'text-red-700' : 'text-emerald-700'
+                            }`}
+                          >
+                            {isCardLocked
+                              ? billingStatus.isOverdue
+                                ? 'Vencida / Bloqueada'
+                                : 'Suspensa'
+                              : 'Ativa'}
+                          </span>
+                        </td>
+                        <td className="py-3.5 px-4 text-right font-mono tabular-nums text-slate-700">
+                          {storeOrdersCount[store.id] || 0}
+                        </td>
+                        <td className="py-3.5 px-4">
+                          <div className="flex items-center gap-2.5">
+                            <div className="text-xs">
+                              <p className="font-medium text-slate-800 tabular-nums">
+                                {billingStatus.isAutoBillingActive
+                                  ? `${billingStatus.cycleLabel} · R$ ${billingStatus.charge.finalAmount.toFixed(2).replace('.', ',')}`
+                                  : 'Inativa'}
+                              </p>
+                              <p className="text-slate-500">
+                                {billingStatus.isAutoBillingActive
+                                  ? billingStatus.isOverdue
+                                    ? `Venceu ${billingStatus.formattedDueDate}`
+                                    : `Vence ${billingStatus.formattedDueDate}`
+                                  : billingStatus.charge.finalAmount > 0
+                                    ? `R$ ${billingStatus.charge.finalAmount.toFixed(2).replace('.', ',')}`
+                                    : 'Sem plano'}
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => toggleStoreAutoBilling(store)}
+                              className={`px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap shrink-0 ${
+                                billingStatus.isAutoBillingActive
+                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                                  : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                              }`}
+                            >
+                              {billingStatus.isAutoBillingActive ? 'Ativa' : 'Ativar'}
+                            </button>
+                          </div>
+                        </td>
+                        <td className="py-3.5 px-4">
+                          <div className="flex items-center justify-end gap-1.5 whitespace-nowrap">
+                            <a
+                              href={`/#/login?loja=${encodeURIComponent(store.slug)}`}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-medium transition-colors inline-flex items-center gap-1.5"
+                            >
+                              Painel <ExternalLink size={12} />
+                            </a>
+                            <button
+                              onClick={() => handleManageContent(store)}
+                              className="p-2 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors"
+                              title="Gerenciar unidade"
+                            >
+                              <Edit2 size={15} />
+                            </button>
+                            <button
+                              onClick={() => toggleStoreStatus(store)}
+                              className={`p-2 rounded-lg transition-colors ${
+                                store.isActive
+                                  ? 'text-slate-600 hover:text-red-600 hover:bg-red-50'
+                                  : 'text-emerald-600 hover:bg-emerald-50'
+                              }`}
+                              title={store.isActive ? 'Bloquear loja' : 'Reativar loja'}
+                            >
+                              {store.isActive ? <Lock size={15} /> : <Unlock size={15} />}
+                            </button>
+                            <button
+                              onClick={() => handleBackupStore(store)}
+                              className="p-2 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors"
+                              title="Fazer backup"
+                            >
+                              <Download size={15} />
+                            </button>
+                            <button
+                              onClick={() => handleDeleteStore(store.id)}
+                              className="p-2 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
+                              title="Excluir loja"
+                            >
+                              <Trash2 size={15} />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
-            {filteredStores.map(store => {
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
+            {filteredStores.map((store) => {
               const billingStatus = getStoreBillingStatus(store.settings, store.isActive);
               const isCardLocked = !store.isActive || billingStatus.isBlockedByBilling;
               return (
-              <div key={store.id} className={`bg-white rounded-[3rem] p-8 border-2 transition-all flex flex-col hover:shadow-2xl relative group ${isCardLocked ? 'border-red-200 bg-red-50/20' : 'border-white hover:border-secondary shadow-xl'}`}>
-                
-                {isCardLocked && (
-                   <div className="absolute top-6 right-8 bg-red-500 text-white text-[8px] font-black px-3 py-1.5 rounded-full uppercase z-10">
-                     {billingStatus.isOverdue ? 'VENCIDA / BLOQUEADA' : 'SUSPENSA'}
-                   </div>
-                )}
-
-                <div className="flex items-center gap-5 mb-6">
-                  <img src={store.logoUrl || undefined} className={`w-20 h-20 rounded-[1.5rem] object-cover border-4 ${!isCardLocked ? 'border-secondary' : 'border-slate-200'} shadow-sm`} alt="Logo" />
-                  <div className="min-w-0">
-                    <h3 className="font-bold text-2xl text-slate-800 truncate">{store.name}</h3>
-                    <div className="text-[10px] font-black uppercase text-slate-400 tracking-widest mb-1">/{store.slug}</div>
-                    <div className="inline-flex items-center gap-1.5 px-2 py-1 bg-blue-50 text-blue-600 rounded-lg border border-blue-100">
-                        <Package size={12} />
-                        <span className="text-[10px] font-bold">{storeOrdersCount[store.id] || 0} pedidos no mês</span>
+                <article
+                  key={store.id}
+                  className={`bg-white rounded-xl border transition-colors flex flex-col overflow-hidden ${
+                    isCardLocked
+                      ? 'border-red-200'
+                      : 'border-slate-200 hover:border-slate-300'
+                  }`}
+                >
+                  <div className="p-5 flex flex-col flex-1">
+                    {/* Identity header */}
+                    <div className="flex items-start gap-3.5">
+                      {store.logoUrl ? (
+                        <img
+                          src={store.logoUrl}
+                          className="w-12 h-12 rounded-xl object-cover border border-slate-200 shrink-0"
+                          alt={store.name}
+                        />
+                      ) : (
+                        <div className="w-12 h-12 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-400 shrink-0">
+                          <Store size={20} />
+                        </div>
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <h3 className="font-semibold text-base text-slate-900 truncate leading-snug">
+                          {store.name}
+                        </h3>
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500 mt-0.5">
+                          <span className="font-mono truncate max-w-[140px]">/{store.slug}</span>
+                          <span aria-hidden="true">·</span>
+                          <span className="tabular-nums whitespace-nowrap">
+                            {storeOrdersCount[store.id] || 0} pedidos/mês
+                          </span>
+                        </div>
+                        {isCardLocked && (
+                          <p className="text-xs font-semibold text-red-700 mt-1 flex items-center gap-1">
+                            <AlertTriangle size={12} />
+                            {billingStatus.isOverdue ? 'Vencida / Bloqueada' : 'Loja suspensa'}
+                          </p>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                </div>
 
-                {/* Status da Cobrança Automática + Botão por Loja */}
-                <div className="mb-5 p-3.5 rounded-2xl bg-slate-50 border border-slate-100 flex items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
-                      <CreditCard size={13} className={billingStatus.isAutoBillingActive ? 'text-emerald-600' : 'text-slate-400'} />
-                      <span className="text-[10px] font-black uppercase tracking-wider text-slate-700 truncate">
-                        {billingStatus.isAutoBillingActive
-                          ? `${billingStatus.cycleLabel} • R$ ${billingStatus.charge.finalAmount.toFixed(2).replace('.', ',')}`
-                          : 'Cobrança Auto Inativa'}
-                      </span>
-                    </div>
-                    <div className={`text-[10px] font-bold mt-0.5 ${
-                      !billingStatus.isAutoBillingActive
-                        ? 'text-slate-400'
-                        : billingStatus.isOverdue
-                          ? 'text-red-600'
-                          : billingStatus.isExpiringSoon
-                            ? 'text-amber-600'
-                            : 'text-emerald-700'
-                    }`}>
-                      {!billingStatus.isAutoBillingActive
-                        ? (billingStatus.charge.finalAmount > 0 ? `Plano config.: R$ ${billingStatus.charge.finalAmount.toFixed(2).replace('.', ',')}` : 'Clique para configurar')
-                        : billingStatus.isOverdue
-                          ? `Venceu em ${billingStatus.formattedDueDate}`
-                          : billingStatus.isExpiringSoon
-                            ? `Vence em ${billingStatus.daysRemaining}d (${billingStatus.formattedDueDate})`
-                            : `Vence ${billingStatus.formattedDueDate} (dia ${billingStatus.billing.dueDay})`}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => toggleStoreAutoBilling(store)}
-                    className={`px-3 py-2 rounded-xl text-[9px] font-black uppercase tracking-wider shrink-0 transition-all border ${
-                      billingStatus.isAutoBillingActive
-                        ? 'bg-emerald-600 text-white border-emerald-600 hover:bg-emerald-700'
-                        : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
-                    }`}
-                    title={billingStatus.isAutoBillingActive ? 'Desativar cobrança automática desta loja' : 'Ativar cobrança automática desta loja'}
-                  >
-                    {billingStatus.isAutoBillingActive ? 'Cobrança ON' : 'Ativar Cobrança'}
-                  </button>
-                </div>
-
-                <div className="grid grid-cols-2 gap-3 pt-4 border-t border-slate-100 mt-auto">
-                  <button onClick={() => handleManageContent(store)} className="flex items-center justify-center gap-2 py-4 bg-slate-100 text-slate-700 rounded-2xl font-black text-[10px] uppercase hover:bg-slate-200 transition-all">
-                    <Edit2 size={14} /> Gerenciar Unidade
-                  </button>
-                  <button 
-                    onClick={() => toggleStoreStatus(store)}
-                    className={`flex items-center justify-center gap-2 py-4 rounded-2xl font-black text-[10px] uppercase transition-all ${store.isActive ? 'bg-red-50 text-red-600' : 'bg-green-600 text-white'}`}
-                  >
-                    {store.isActive ? <Lock size={14} /> : <Unlock size={14} />} {store.isActive ? 'Bloquear' : 'Reativar'}
-                  </button>
-                  <a href={`/#/login?loja=${encodeURIComponent(store.slug)}`} target="_blank" className="flex items-center justify-center gap-2 py-4 bg-secondary text-primary rounded-2xl font-black text-[10px] uppercase col-span-2 shadow-sm hover:brightness-95" rel="noreferrer">
-                    <LayoutDashboard size={14} /> Acessar Painel ADM
-                  </a>
-                  <button 
-                    onClick={() => handleDeleteStore(store.id)}
-                    className="flex items-center justify-center gap-2 py-3 bg-red-50 text-red-500 rounded-xl font-black text-[8px] uppercase col-span-2 mt-1 border border-red-100 hover:bg-red-100 transition-colors"
-                  >
-                    <Trash2 size={12} /> Excluir Loja Permanentemente
-                  </button>
-                  
-                  <div className="col-span-2 grid grid-cols-2 gap-2 mt-2 pt-2 border-t border-slate-100">
-                      <button 
-                        onClick={() => handleBackupStore(store)}
-                        className="flex items-center justify-center gap-2 py-3 bg-slate-50 text-slate-600 rounded-xl font-black text-[8px] uppercase hover:bg-slate-100 border border-slate-200"
+                    {/* Billing row */}
+                    <div className="mt-4 pt-4 border-t border-slate-100 flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-slate-800 truncate tabular-nums">
+                          {billingStatus.isAutoBillingActive
+                            ? `${billingStatus.cycleLabel} · R$ ${billingStatus.charge.finalAmount.toFixed(2).replace('.', ',')}`
+                            : 'Cobrança automática inativa'}
+                        </p>
+                        <p
+                          className={`text-xs mt-0.5 ${
+                            !billingStatus.isAutoBillingActive
+                              ? 'text-slate-500'
+                              : billingStatus.isOverdue
+                                ? 'text-red-600 font-medium'
+                                : billingStatus.isExpiringSoon
+                                  ? 'text-amber-700 font-medium'
+                                  : 'text-slate-500'
+                          }`}
+                        >
+                          {!billingStatus.isAutoBillingActive
+                            ? billingStatus.charge.finalAmount > 0
+                              ? `Plano: R$ ${billingStatus.charge.finalAmount.toFixed(2).replace('.', ',')}`
+                              : 'Sem valor configurado'
+                            : billingStatus.isOverdue
+                              ? `Venceu em ${billingStatus.formattedDueDate}`
+                              : billingStatus.isExpiringSoon
+                                ? `Vence em ${billingStatus.daysRemaining}d (${billingStatus.formattedDueDate})`
+                                : `Vence ${billingStatus.formattedDueDate} (dia ${billingStatus.billing.dueDay})`}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => toggleStoreAutoBilling(store)}
+                        className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-medium shrink-0 transition-colors border whitespace-nowrap ${
+                          billingStatus.isAutoBillingActive
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                            : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                        }`}
+                        title={
+                          billingStatus.isAutoBillingActive
+                            ? 'Desativar cobrança automática desta loja'
+                            : 'Ativar cobrança automática desta loja'
+                        }
                       >
-                        <Download size={12} /> Backup
+                        {billingStatus.isAutoBillingActive ? 'Ativa' : 'Ativar'}
                       </button>
-                      <label className="flex items-center justify-center gap-2 py-3 bg-slate-50 text-slate-600 rounded-xl font-black text-[8px] uppercase hover:bg-slate-100 border border-slate-200 cursor-pointer">
-                        <Upload size={12} /> Restaurar
-                        <input type="file" className="hidden" accept=".json" onChange={(e) => handleRestoreStore(e, store)} />
-                      </label>
+                    </div>
+
+                    {/* Primary & Secondary Actions */}
+                    <div className="mt-4 pt-4 border-t border-slate-100 space-y-2 mt-auto">
+                      <a
+                        href={`/#/login?loja=${encodeURIComponent(store.slug)}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="w-full min-h-[44px] flex items-center justify-center gap-2 px-4 py-2.5 bg-slate-900 hover:bg-slate-800 text-white rounded-lg font-semibold text-sm transition-colors"
+                      >
+                        <LayoutDashboard size={16} /> Acessar painel da loja
+                      </a>
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          onClick={() => handleManageContent(store)}
+                          className="min-h-[42px] flex items-center justify-center gap-1.5 px-3 py-2 bg-white border border-slate-200 text-slate-700 rounded-lg font-medium text-xs hover:bg-slate-50 transition-colors whitespace-nowrap"
+                        >
+                          <Edit2 size={14} /> Gerenciar
+                        </button>
+                        <button
+                          onClick={() => toggleStoreStatus(store)}
+                          className={`min-h-[42px] flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg font-medium text-xs transition-colors border whitespace-nowrap ${
+                            store.isActive
+                              ? 'bg-white border-slate-200 text-red-600 hover:bg-red-50 hover:border-red-200'
+                              : 'bg-emerald-600 border-emerald-600 text-white hover:bg-emerald-700'
+                          }`}
+                        >
+                          {store.isActive ? <Lock size={14} /> : <Unlock size={14} />}
+                          {store.isActive ? 'Bloquear' : 'Reativar'}
+                        </button>
+                      </div>
+                    </div>
                   </div>
-                </div>
-              </div>
+
+                  {/* Compact Maintenance Footer */}
+                  <div className="bg-slate-50 border-t border-slate-200 px-3 py-2 flex items-center justify-between gap-1">
+                    <div className="flex items-center gap-1">
+                      <button
+                        onClick={() => handleBackupStore(store)}
+                        className="min-h-[36px] px-2.5 py-1.5 text-slate-600 hover:text-slate-900 hover:bg-slate-200/60 rounded-md text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                      >
+                        <Download size={13} /> Backup
+                      </button>
+                      <label className="min-h-[36px] px-2.5 py-1.5 text-slate-600 hover:text-slate-900 hover:bg-slate-200/60 rounded-md text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap">
+                        <Upload size={13} /> Restaurar
+                        <input
+                          type="file"
+                          className="hidden"
+                          accept=".json"
+                          onChange={(e) => handleRestoreStore(e, store)}
+                        />
+                      </label>
+                    </div>
+                    <button
+                      onClick={() => handleDeleteStore(store.id)}
+                      className="min-h-[36px] px-2.5 py-1.5 text-slate-500 hover:text-red-600 hover:bg-red-50 rounded-md text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                      title="Excluir loja permanentemente"
+                    >
+                      <Trash2 size={13} /> Excluir
+                    </button>
+                  </div>
+                </article>
               );
             })}
           </div>
         )}
-      </div>
+      </main>
 
       {showModal && (
-        <div className="fixed inset-0 z-[100] bg-slate-900/80 backdrop-blur-md flex items-center justify-center p-6 text-zinc-900">
-          <div className="bg-white w-full max-w-2xl rounded-[3rem] shadow-2xl animate-scale-up overflow-hidden max-h-[90vh] flex flex-col">
-            <div className="p-8 border-b bg-slate-50 flex items-center justify-between shrink-0">
-              <h2 className="text-2xl font-brand font-bold text-slate-800">Cadastrar Nova Loja</h2>
-              <button onClick={() => setShowModal(false)} className="p-2 text-slate-300 hover:text-slate-500"><X size={24}/></button>
+        <div className="fixed inset-0 z-[100] bg-slate-900/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 text-slate-900">
+          <div className="bg-white w-full max-w-2xl rounded-t-2xl sm:rounded-2xl border border-slate-200 shadow-xl animate-scale-up overflow-hidden max-h-[92vh] flex flex-col">
+            <div className="px-5 sm:px-6 py-4 border-b border-slate-200 bg-slate-50 flex items-center justify-between shrink-0">
+              <h2 className="text-lg font-bold text-slate-900">Cadastrar nova loja</h2>
+              <button onClick={() => setShowModal(false)} className="min-h-[40px] min-w-[40px] flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 rounded-lg transition-colors"><X size={20}/></button>
             </div>
             
             <div className="overflow-y-auto custom-scrollbar">
-              <form onSubmit={handleCreateStore} className="p-8 space-y-6">
+              <form onSubmit={handleCreateStore} className="p-5 sm:p-6 space-y-5">
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                   <div className="space-y-2">
                     <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-4">Nome Fantasia</label>
@@ -2096,15 +2475,15 @@ export default function SuperAdminPanel() {
       )}
 
       {showGlobalSettings && (
-        <div className="fixed inset-0 z-[100] bg-slate-900/80 backdrop-blur-md flex items-center justify-center p-6 text-zinc-900">
-          <div className="bg-white w-full max-w-2xl rounded-[3rem] shadow-2xl animate-scale-up overflow-hidden max-h-[90vh] flex flex-col">
-            <div className="p-8 border-b bg-slate-50 flex items-center justify-between shrink-0">
-              <h2 className="text-2xl font-brand font-bold text-slate-800">Configurações Globais (Master)</h2>
-              <button onClick={() => setShowGlobalSettings(false)} className="p-2 text-slate-300 hover:text-slate-500"><X size={24}/></button>
+        <div className="fixed inset-0 z-[100] bg-slate-900/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 text-slate-900">
+          <div className="bg-white w-full max-w-2xl rounded-t-2xl sm:rounded-2xl border border-slate-200 shadow-xl animate-scale-up overflow-hidden max-h-[92vh] flex flex-col">
+            <div className="px-5 sm:px-6 py-4 border-b border-slate-200 bg-slate-50 flex items-center justify-between shrink-0">
+              <h2 className="text-lg font-bold text-slate-900">Configurações globais</h2>
+              <button onClick={() => setShowGlobalSettings(false)} className="min-h-[40px] min-w-[40px] flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 rounded-lg transition-colors"><X size={20}/></button>
             </div>
             
             <div className="overflow-y-auto custom-scrollbar">
-              <form onSubmit={handleSaveGlobalSettings} className="p-8 space-y-6">
+              <form onSubmit={handleSaveGlobalSettings} className="p-5 sm:p-6 space-y-5">
                 <div className="space-y-4 p-5 bg-blue-50/50 rounded-3xl border border-blue-100">
                   <div className="flex items-center justify-between gap-4">
                     <div className="flex items-center gap-3">

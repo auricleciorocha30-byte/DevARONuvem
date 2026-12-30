@@ -148,150 +148,201 @@ export function CustomerManagement({ storeId }: { storeId?: string }) {
   const filteredCustomers = customers;
 
   return (
-    <div className="p-6 max-w-6xl mx-auto">
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
+    <div className="space-y-5 max-w-6xl mx-auto text-slate-900">
+      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-gray-800 flex items-center gap-2">
-            <Users className="text-blue-600" />
-            Clientes
-          </h1>
-          <p className="text-gray-500 text-sm mt-1">Gerencie seus clientes e programa de fidelidade</p>
+          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900">Clientes</h1>
+          <p className="text-slate-500 text-sm mt-0.5">Cadastro de clientes e saldo de cashback.</p>
         </div>
         <div className="flex flex-col sm:flex-row gap-2 w-full sm:w-auto">
           <button
             onClick={handleClearAllCashback}
             disabled={isSaving || customers.length === 0}
-            className="bg-orange-100 text-orange-600 px-4 py-2 rounded-xl flex items-center justify-center gap-2 hover:bg-orange-200 transition-colors shadow-sm font-medium w-full sm:w-auto disabled:opacity-50"
+            className="min-h-[42px] bg-white border border-slate-200 text-slate-700 hover:bg-red-50 hover:border-red-200 hover:text-red-700 px-4 py-2 rounded-lg flex items-center justify-center gap-2 transition-colors text-sm font-medium w-full sm:w-auto disabled:opacity-40"
           >
-            <Trash2 size={20} />
-            Zerar Cashback
+            <Trash2 size={16} />
+            Zerar cashback
           </button>
           <button
             onClick={() => {
               setEditingCustomer({ name: '', phone: '', points: 0, isLoyaltyParticipant: true });
               setIsModalOpen(true);
             }}
-            className="bg-blue-600 text-white px-4 py-2 rounded-xl flex items-center justify-center gap-2 hover:bg-blue-700 transition-colors shadow-sm font-medium w-full sm:w-auto"
+            className="min-h-[42px] bg-slate-900 hover:bg-slate-800 text-white px-4 py-2 rounded-lg flex items-center justify-center gap-2 transition-colors text-sm font-medium w-full sm:w-auto"
           >
-            <Plus size={20} />
-            Novo Cliente
+            <Plus size={16} />
+            Novo cliente
           </button>
         </div>
       </div>
 
-      <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
-        <div className="p-4 border-b border-gray-100">
+      <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
+        <div className="p-4 border-b border-slate-200">
           <div className="relative max-w-md">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={20} />
+            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" size={17} />
             <input
               type="text"
-              placeholder="Buscar por nome ou telefone..."
+              placeholder="Buscar por nome, telefone ou CPF..."
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              className="w-full pl-10 pr-4 py-2 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none transition-all"
+              className="w-full min-h-[44px] pl-10 pr-4 py-2.5 bg-white border border-slate-300 rounded-lg text-sm text-slate-900 placeholder:text-slate-400 focus:ring-2 focus:ring-slate-900/10 focus:border-slate-500 outline-none transition-colors"
             />
           </div>
           {searchTerm.trim() === '' && customers.length >= 50 && (
-            <p className="text-xs text-gray-400 mt-1.5 ml-1">
-              Mostrando os primeiros 50 clientes. Digite no campo de busca para pesquisar outros.
+            <p className="text-xs text-slate-500 mt-2">
+              Mostrando os primeiros 50 clientes. Use a busca para encontrar outros cadastros.
             </p>
           )}
         </div>
 
         {isLoading ? (
-          <div className="p-8 flex justify-center">
-            <Loader2 className="animate-spin text-blue-600" size={32} />
+          <div className="py-16 flex justify-center">
+            <Loader2 className="animate-spin text-slate-400" size={28} />
           </div>
         ) : filteredCustomers.length === 0 ? (
-          <div className="p-8 text-center text-gray-500">
-            Nenhum cliente encontrado.
+          <div className="py-16 px-4 text-center">
+            <p className="text-sm font-medium text-slate-700">Nenhum cliente encontrado</p>
+            <p className="text-xs text-slate-500 mt-1">Cadastre um novo cliente ou ajuste o termo de busca.</p>
           </div>
         ) : (
-          <div className="overflow-x-auto max-h-[600px] overflow-y-auto custom-scrollbar">
-            <table className="w-full text-left border-collapse relative">
-              <thead className="sticky top-0 z-10 bg-gray-50 shadow-sm">
-                <tr className="text-gray-500 text-sm">
-                  <th className="p-4 font-medium">Nome</th>
-                  <th className="p-4 font-medium">Telefone</th>
-                  <th className="p-4 font-medium">CPF</th>
-                  <th className="p-4 font-medium">Endereço</th>
-                  <th className="p-4 font-medium">Pontos</th>
-                  <th className="p-4 font-medium text-center">Fidelidade</th>
-                  <th className="p-4 font-medium text-right">Ações</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-gray-100">
-                {filteredCustomers.map(customer => (
-                  <tr key={customer.id} className="hover:bg-gray-50 transition-colors">
-                    <td className="p-4 font-medium text-gray-800">{customer.name || '-'}</td>
-                    <td className="p-4 text-gray-600">{customer.phone || '-'}</td>
-                    <td className="p-4 text-gray-600">{customer.cpf || '-'}</td>
-                    <td className="p-4 text-gray-600 truncate max-w-[150px]" title={customer.address || ''}>{customer.address || '-'}</td>
-                    <td className="p-4">
-                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-orange-100 text-orange-700 text-xs font-bold">
-                        <Award size={14} />
-                        {(customer.points || 0).toFixed(2)}
-                      </span>
-                    </td>
-                    <td className="p-4 text-center">
-                      <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-bold ${customer.isLoyaltyParticipant !== false ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>
-                        {customer.isLoyaltyParticipant !== false ? 'Ativo' : 'Inativo'}
-                      </span>
-                    </td>
-                    <td className="p-4 text-right">
-                      <div className="flex justify-end gap-2">
-                        <button
-                          onClick={() => {
-                            setEditingCustomer(customer);
-                            setIsModalOpen(true);
-                          }}
-                          className="p-2 text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
-                        >
-                          <Edit2 size={18} />
-                        </button>
-                        <button
-                          onClick={() => handleDelete(customer.id)}
-                          className="p-2 text-red-600 hover:bg-red-50 rounded-lg transition-colors"
-                        >
-                          <Trash2 size={18} />
-                        </button>
-                      </div>
-                    </td>
+          <>
+            {/* Mobile Card List */}
+            <div className="md:hidden divide-y divide-slate-100">
+              {filteredCustomers.map(customer => (
+                <div key={customer.id} className="p-4 space-y-2.5">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <h3 className="font-semibold text-slate-900 text-sm truncate">{customer.name || 'Sem nome'}</h3>
+                      <p className="text-xs text-slate-500 tabular-nums mt-0.5">
+                        {customer.phone || 'Sem telefone'}
+                        {customer.cpf ? ` · CPF ${customer.cpf}` : ''}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        onClick={() => {
+                          setEditingCustomer(customer);
+                          setIsModalOpen(true);
+                        }}
+                        aria-label="Editar cliente"
+                        className="w-10 h-10 flex items-center justify-center text-slate-600 hover:bg-slate-100 rounded-lg transition-colors"
+                      >
+                        <Edit2 size={16} />
+                      </button>
+                      <button
+                        onClick={() => handleDelete(customer.id)}
+                        aria-label="Excluir cliente"
+                        className="w-10 h-10 flex items-center justify-center text-red-600 hover:bg-red-50 rounded-lg transition-colors"
+                      >
+                        <Trash2 size={16} />
+                      </button>
+                    </div>
+                  </div>
+                  {customer.address && (
+                    <p className="text-xs text-slate-600 leading-snug">{customer.address}</p>
+                  )}
+                  <div className="flex items-center justify-between text-xs pt-1">
+                    <span className="text-slate-600 tabular-nums">
+                      Cashback <strong className="text-slate-900 font-semibold">R$ {(customer.points || 0).toFixed(2)}</strong>
+                    </span>
+                    <span className={`font-medium ${customer.isLoyaltyParticipant !== false ? 'text-emerald-700' : 'text-slate-400'}`}>
+                      {customer.isLoyaltyParticipant !== false ? 'Fidelidade ativa' : 'Fidelidade inativa'}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* Desktop Table */}
+            <div className="hidden md:block overflow-x-auto max-h-[600px] overflow-y-auto custom-scrollbar">
+              <table className="w-full text-left border-collapse relative">
+                <thead className="sticky top-0 z-10 bg-slate-50 border-b border-slate-200">
+                  <tr className="text-slate-500 text-xs">
+                    <th className="py-3 px-4 font-medium">Nome</th>
+                    <th className="py-3 px-4 font-medium">Telefone</th>
+                    <th className="py-3 px-4 font-medium">CPF</th>
+                    <th className="py-3 px-4 font-medium">Endereço</th>
+                    <th className="py-3 px-4 font-medium text-right">Cashback</th>
+                    <th className="py-3 px-4 font-medium text-center">Fidelidade</th>
+                    <th className="py-3 px-4 font-medium text-right">Ações</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-sm">
+                  {filteredCustomers.map(customer => (
+                    <tr key={customer.id} className="hover:bg-slate-50/70 transition-colors">
+                      <td className="py-3 px-4 font-medium text-slate-900">{customer.name || '-'}</td>
+                      <td className="py-3 px-4 text-slate-600 tabular-nums">{customer.phone || '-'}</td>
+                      <td className="py-3 px-4 text-slate-600 tabular-nums">{customer.cpf || '-'}</td>
+                      <td className="py-3 px-4 text-slate-600 truncate max-w-[180px]" title={customer.address || ''}>{customer.address || '-'}</td>
+                      <td className="py-3 px-4 text-right font-semibold text-slate-900 tabular-nums">
+                        R$ {(customer.points || 0).toFixed(2)}
+                      </td>
+                      <td className="py-3 px-4 text-center text-xs font-medium">
+                        <span className={customer.isLoyaltyParticipant !== false ? 'text-emerald-700' : 'text-slate-400'}>
+                          {customer.isLoyaltyParticipant !== false ? 'Ativo' : 'Inativo'}
+                        </span>
+                      </td>
+                      <td className="py-3 px-4 text-right">
+                        <div className="flex justify-end gap-1">
+                          <button
+                            onClick={() => {
+                              setEditingCustomer(customer);
+                              setIsModalOpen(true);
+                            }}
+                            title="Editar"
+                            className="w-9 h-9 flex items-center justify-center text-slate-600 hover:bg-slate-100 rounded-lg transition-colors"
+                          >
+                            <Edit2 size={16} />
+                          </button>
+                          <button
+                            onClick={() => handleDelete(customer.id)}
+                            title="Excluir"
+                            className="w-9 h-9 flex items-center justify-center text-red-600 hover:bg-red-50 rounded-lg transition-colors"
+                          >
+                            <Trash2 size={16} />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </div>
 
       {isModalOpen && (
-        <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-[60] flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-xl w-full max-w-md overflow-hidden">
-            <div className="p-4 border-b border-gray-100 flex justify-between items-center bg-gray-50">
-              <h2 className="font-bold text-gray-800 text-lg">
-                {editingCustomer?.id ? 'Editar Cliente' : 'Novo Cliente'}
+        <div className="fixed inset-0 bg-slate-950/50 backdrop-blur-[2px] z-[60] flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="bg-white rounded-t-2xl sm:rounded-2xl border border-slate-200 shadow-xl w-full max-w-md max-h-[92vh] overflow-y-auto animate-sheet-up sm:animate-scale-up">
+            <div className="px-5 py-4 border-b border-slate-200 flex justify-between items-center sticky top-0 bg-white">
+              <h2 className="font-semibold text-slate-900 text-base">
+                {editingCustomer?.id ? 'Editar cliente' : 'Novo cliente'}
               </h2>
-              <button type="button" onClick={() => setIsModalOpen(false)} className="text-gray-400 hover:text-gray-600 p-1 rounded-lg hover:bg-gray-100 transition-colors">
-                <X size={20} />
+              <button
+                type="button"
+                onClick={() => setIsModalOpen(false)}
+                className="w-9 h-9 flex items-center justify-center text-slate-500 hover:text-slate-900 rounded-lg hover:bg-slate-100 transition-colors"
+              >
+                <X size={18} />
               </button>
             </div>
-            
-            <form onSubmit={handleSave} className="p-4 space-y-4">
+
+            <form onSubmit={handleSave} className="p-5 space-y-4">
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Nome</label>
+                <label className="block text-xs font-medium text-slate-700 mb-1">Nome</label>
                 <input
                   type="text"
                   required
                   value={editingCustomer?.name || ''}
                   onChange={e => setEditingCustomer(prev => ({ ...prev, name: e.target.value }))}
-                  className="w-full p-2.5 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none"
+                  className="w-full min-h-[44px] px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-slate-900/10 focus:border-slate-500 outline-none"
                   placeholder="Nome do cliente"
                 />
               </div>
-              
+
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Telefone</label>
+                <label className="block text-xs font-medium text-slate-700 mb-1">Telefone</label>
                 <input
                   type="tel"
                   required
@@ -303,82 +354,81 @@ export function CustomerManagement({ storeId }: { storeId?: string }) {
                       setEditingCustomer(prev => ({ ...prev, phone: with55Formatted }));
                     }
                   }}
-                  className="w-full p-2.5 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none"
+                  className="w-full min-h-[44px] px-3 py-2 border border-slate-300 rounded-lg text-sm tabular-nums focus:ring-2 focus:ring-slate-900/10 focus:border-slate-500 outline-none"
                   placeholder="+55 (00) 00000-0000"
                 />
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">CPF</label>
+                <label className="block text-xs font-medium text-slate-700 mb-1">CPF</label>
                 <input
                   type="text"
                   value={editingCustomer?.cpf || ''}
                   onChange={e => setEditingCustomer(prev => ({ ...prev, cpf: e.target.value }))}
-                  className="w-full p-2.5 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none"
+                  className="w-full min-h-[44px] px-3 py-2 border border-slate-300 rounded-lg text-sm tabular-nums focus:ring-2 focus:ring-slate-900/10 focus:border-slate-500 outline-none"
                   placeholder="000.000.000-00"
                 />
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Endereço</label>
+                <label className="block text-xs font-medium text-slate-700 mb-1">Endereço</label>
                 <input
                   type="text"
                   value={editingCustomer?.address || ''}
                   onChange={e => setEditingCustomer(prev => ({ ...prev, address: e.target.value }))}
-                  className="w-full p-2.5 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none"
-                  placeholder="Rua, Número, Bairro"
+                  className="w-full min-h-[44px] px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-slate-900/10 focus:border-slate-500 outline-none"
+                  placeholder="Rua, número e bairro"
                 />
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Ponto de Referência</label>
+                <label className="block text-xs font-medium text-slate-700 mb-1">Ponto de referência</label>
                 <input
                   type="text"
                   value={editingCustomer?.referencePoint || ''}
                   onChange={e => setEditingCustomer(prev => ({ ...prev, referencePoint: e.target.value }))}
-                  className="w-full p-2.5 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none"
+                  className="w-full min-h-[44px] px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-slate-900/10 focus:border-slate-500 outline-none"
                   placeholder="Próximo a..."
                 />
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Cashback Acumulado (R$)</label>
+                <label className="block text-xs font-medium text-slate-700 mb-1">Cashback acumulado (R$)</label>
                 <input
                   type="number"
                   min="0"
+                  step="0.01"
                   value={editingCustomer?.points || 0}
                   onChange={e => setEditingCustomer(prev => ({ ...prev, points: parseFloat(e.target.value) || 0 }))}
-                  className="w-full p-2.5 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none"
+                  className="w-full min-h-[44px] px-3 py-2 border border-slate-300 rounded-lg text-sm tabular-nums focus:ring-2 focus:ring-slate-900/10 focus:border-slate-500 outline-none"
                 />
               </div>
 
-              <div className="flex items-center gap-2 mt-4">
+              <label htmlFor="isLoyaltyParticipant" className="flex items-center gap-2.5 pt-1 cursor-pointer select-none">
                 <input
                   type="checkbox"
                   id="isLoyaltyParticipant"
                   checked={editingCustomer?.isLoyaltyParticipant !== false}
                   onChange={e => setEditingCustomer(prev => ({ ...prev, isLoyaltyParticipant: e.target.checked }))}
-                  className="w-4 h-4 text-blue-600 rounded focus:ring-blue-500 border-gray-300"
+                  className="w-4 h-4 accent-slate-900 rounded border-slate-300"
                 />
-                <label htmlFor="isLoyaltyParticipant" className="text-sm font-medium text-gray-700 cursor-pointer">
-                  Participa do Programa de Cashback
-                </label>
-              </div>
+                <span className="text-sm text-slate-700">Participa do programa de cashback</span>
+              </label>
 
-              <div className="pt-4 flex gap-3">
+              <div className="pt-3 flex gap-2.5 pb-safe">
                 <button
                   type="button"
                   onClick={() => setIsModalOpen(false)}
-                  className="flex-1 px-4 py-2.5 border border-gray-200 text-gray-700 rounded-xl hover:bg-gray-50 font-medium transition-colors"
+                  className="flex-1 min-h-[44px] px-4 py-2.5 border border-slate-200 text-slate-700 rounded-lg hover:bg-slate-50 font-medium text-sm transition-colors"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
                   disabled={isSaving}
-                  className="flex-1 px-4 py-2.5 bg-blue-600 text-white rounded-xl hover:bg-blue-700 font-medium transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
+                  className="flex-1 min-h-[44px] px-4 py-2.5 bg-slate-900 hover:bg-slate-800 text-white rounded-lg font-medium text-sm transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
                 >
-                  {isSaving ? <Loader2 className="animate-spin" size={20} /> : 'Salvar'}
+                  {isSaving ? <Loader2 className="animate-spin" size={18} /> : 'Salvar'}
                 </button>
               </div>
             </form>
