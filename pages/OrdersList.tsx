@@ -4,6 +4,7 @@ import { Order, OrderStatus, Product, OrderType, OrderItem, StoreSettings } from
 import { Clock, Printer, UserRound, CheckCircle2, DollarSign, AlertCircle, MapPin, Phone, MessageSquare, Ticket, Percent, Navigation, CreditCard, Wallet, Banknote, FileText, Loader2, Search, Trash2, User, ChevronLeft, ChevronRight } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { getComboItems } from '../lib/formatters';
+import { buildNfcePayload, isValidCnpj } from '../lib/fiscal';
 
 interface Props {
   orders: Order[];
@@ -175,6 +176,10 @@ const OrdersList: React.FC<Props> = ({ orders, updateStatus, products, addOrder,
       alert("CNPJ da loja não configurado nas Configurações.");
       return;
     }
+    if (!isValidCnpj(settings.cnpj)) {
+      alert("CNPJ da loja inválido. Verifique o formato (14 caracteres: letras A-Z/números nas 12 primeiras posições e 2 dígitos verificadores finais) nas Configurações.");
+      return;
+    }
 
     const newWindow = window.open('about:blank', '_blank');
     if (!newWindow) {
@@ -185,75 +190,16 @@ const OrdersList: React.FC<Props> = ({ orders, updateStatus, products, addOrder,
     try {
       let customerCpf = group.customerCpf || '';
       
-      const nfceData: any = {
-        cnpj_emitente: settings.cnpj.replace(/\D/g, ''),
-        data_emissao: new Date().toISOString(),
-        indicador_inscricao_estadual_destinatario: 9,
-        modalidade_frete: 9,
-        local_destino: 1,
-        presenca_comprador: 1,
-        items: (() => {
-          const itemsSubtotalNfce = group.items.reduce((s, it) => s + (Number(it.price || 0) * Number(it.quantity || 0)), 0);
-          const totalDiscountNfce = Math.min(itemsSubtotalNfce, Math.max(0, Number(group.discountAmount || 0)));
-          let distributedDiscount = 0;
-
-          return group.items.map((item, index) => {
-            const product = products.find(p => p.id === (item.originalProductId || item.productId));
-            const itemBruto = +(Number(item.price || 0) * Number(item.quantity || 0)).toFixed(2);
-            let itemDiscount = 0;
-            if (totalDiscountNfce > 0 && itemsSubtotalNfce > 0) {
-              if (index === group.items.length - 1) {
-                itemDiscount = Math.min(itemBruto, Math.max(0, +(totalDiscountNfce - distributedDiscount).toFixed(2)));
-              } else {
-                itemDiscount = Math.min(itemBruto, +((itemBruto / itemsSubtotalNfce) * totalDiscountNfce).toFixed(2));
-                distributedDiscount += itemDiscount;
-              }
-            }
-            const baseCalculo = Math.max(0, +(itemBruto - itemDiscount).toFixed(2));
-
-            return {
-              numero_item: index + 1,
-              codigo_produto: String(item.productId).substring(0, 60),
-              descricao: item.name,
-              quantidade_comercial: item.quantity,
-              quantidade_tributavel: item.quantity,
-              unidade_comercial: item.isByWeight ? 'KG' : 'UN',
-              unidade_tributavel: item.isByWeight ? 'KG' : 'UN',
-              valor_unitario_comercial: item.price,
-              valor_unitario_tributavel: item.price,
-              valor_bruto: itemBruto,
-              ...(itemDiscount > 0 ? { valor_desconto: itemDiscount } : {}),
-              codigo_barras_comercial: product?.barcode || 'SEM GTIN',
-              codigo_barras_tributavel: product?.barcode || 'SEM GTIN',
-              codigo_ncm: (product?.ncm || '21069090').replace(/\D/g, ''), 
-              cfop: product?.cfop || (group.type === 'ENTREGA' ? '5102' : '5102'),
-              icms_origem: 0,
-              icms_situacao_tributaria: product?.icms_situacao_tributaria || '102',
-              ...(settings.focusNfeTaxReformActive ? {
-                ibs_cbs_base_calculo: baseCalculo,
-                cbs_aliquota: Number(settings.focusNfeCbsAliquot ?? 0.90),
-                ibs_aliquota: Number(settings.focusNfeIbsAliquot ?? 0.10)
-              } : {})
-            };
-          });
-        })(),
-        formas_pagamento: [
-          {
-            forma_pagamento: group.paymentMethod === 'DINHEIRO' ? '01' : 
-                            group.paymentMethod === 'CARTAO' ? '03' : 
-                            group.paymentMethod === 'DEBITO' ? '04' : 
-                            group.paymentMethod === 'PIX' ? '17' : '99',
-            valor_pagamento: group.total
-          }
-        ]
-      };
-
-      if (customerCpf || group.customerName) {
-        nfceData.destinatario = {
-          nome: group.customerName || 'Consumidor',
-          cpf: customerCpf.replace(/\D/g, '') || undefined,
-        };
-      }
+      const nfceData = buildNfcePayload({
+        settings,
+        products,
+        items: group.items,
+        discountAmount: group.discountAmount,
+        paymentMethod: group.paymentMethod,
+        total: group.total,
+        customerName: group.customerName,
+        customerCpf,
+      });
 
       const response = await fetch('/api/focus-nfe/emit-nfce', {
         method: 'POST',

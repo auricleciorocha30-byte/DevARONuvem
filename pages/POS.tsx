@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import { buildNfcePayload, isValidCnpj } from '../lib/fiscal';
 import { 
   Search, 
   ShoppingCart, 
@@ -482,6 +483,10 @@ export default function POS({ storeId, user, settings, orders, products: propPro
       alert("CNPJ da loja não configurado nas Configurações.");
       return;
     }
+    if (!isValidCnpj(settings.cnpj)) {
+      alert("CNPJ da loja inválido. Verifique o formato (14 caracteres: letras A-Z/números nas 12 primeiras posições e 2 dígitos verificadores finais) nas Configurações.");
+      return;
+    }
 
     const newWindow = window.open('about:blank', '_blank');
     if (!newWindow) {
@@ -503,75 +508,16 @@ export default function POS({ storeId, user, settings, orders, products: propPro
         items = order.items;
       }
 
-      const nfceData: any = {
-        cnpj_emitente: settings.cnpj.replace(/\D/g, ''),
-        data_emissao: new Date().toISOString(),
-        indicador_inscricao_estadual_destinatario: 9,
-        modalidade_frete: 9,
-        local_destino: 1,
-        presenca_comprador: 1,
-        items: (() => {
-          const itemsSubtotalNfce = items.reduce((s: number, it: any) => s + (Number(it.price || 0) * Number(it.quantity || 0)), 0);
-          const totalDiscountNfce = Math.min(itemsSubtotalNfce, Math.max(0, Number(order.discountAmount || 0)));
-          let distributedDiscount = 0;
-
-          return items.map((item: any, index: number) => {
-            const product = products.find(p => p.id === item.productId);
-            const itemBruto = +(Number(item.price || 0) * Number(item.quantity || 0)).toFixed(2);
-            let itemDiscount = 0;
-            if (totalDiscountNfce > 0 && itemsSubtotalNfce > 0) {
-              if (index === items.length - 1) {
-                itemDiscount = Math.min(itemBruto, Math.max(0, +(totalDiscountNfce - distributedDiscount).toFixed(2)));
-              } else {
-                itemDiscount = Math.min(itemBruto, +((itemBruto / itemsSubtotalNfce) * totalDiscountNfce).toFixed(2));
-                distributedDiscount += itemDiscount;
-              }
-            }
-            const baseCalculo = Math.max(0, +(itemBruto - itemDiscount).toFixed(2));
-
-            return {
-              numero_item: index + 1,
-              codigo_produto: String(item.productId).substring(0, 60),
-              descricao: item.name,
-              quantidade_comercial: item.quantity,
-              quantidade_tributavel: item.quantity,
-              unidade_comercial: item.isByWeight ? 'KG' : 'UN',
-              unidade_tributavel: item.isByWeight ? 'KG' : 'UN',
-              valor_unitario_comercial: item.price,
-              valor_unitario_tributavel: item.price,
-              valor_bruto: itemBruto,
-              ...(itemDiscount > 0 ? { valor_desconto: itemDiscount } : {}),
-              codigo_barras_comercial: product?.barcode || 'SEM GTIN',
-              codigo_barras_tributavel: product?.barcode || 'SEM GTIN',
-              codigo_ncm: (product?.ncm || '21069090').replace(/\D/g, ''),
-              cfop: product?.cfop || (order.type === 'ENTREGA' ? '5102' : '5102'),
-              icms_origem: 0,
-              icms_situacao_tributaria: product?.icms_situacao_tributaria || '102',
-              ...(settings.focusNfeTaxReformActive ? {
-                ibs_cbs_base_calculo: baseCalculo,
-                cbs_aliquota: Number(settings.focusNfeCbsAliquot ?? 0.90),
-                ibs_aliquota: Number(settings.focusNfeIbsAliquot ?? 0.10)
-              } : {})
-            };
-          });
-        })(),
-        formas_pagamento: [
-          {
-            forma_pagamento: order.paymentMethod === 'DINHEIRO' ? '01' : 
-                            order.paymentMethod === 'CARTAO' ? '03' : 
-                            order.paymentMethod === 'DEBITO' ? '04' : 
-                            order.paymentMethod === 'PIX' ? '17' : '99',
-            valor_pagamento: order.total
-          }
-        ]
-      };
-
-      if (customerCpf || order.customerName) {
-        nfceData.destinatario = {
-          nome: order.customerName || 'Consumidor',
-          cpf: customerCpf.replace(/\D/g, '') || undefined,
-        };
-      }
+      const nfceData = buildNfcePayload({
+        settings,
+        products,
+        items,
+        discountAmount: order.discountAmount,
+        paymentMethod: order.paymentMethod,
+        total: order.total,
+        customerName: order.customerName,
+        customerCpf,
+      });
 
       const response = await fetch('/api/focus-nfe/emit-nfce', {
         method: 'POST',
@@ -4838,15 +4784,15 @@ export default function POS({ storeId, user, settings, orders, products: propPro
                           </div>
                       </div>
                       <div className="space-y-1">
-                          <label className="text-xs font-bold text-blue-700 uppercase">CPF (NFC-e)</label>
+                          <label className="text-xs font-bold text-blue-700 uppercase">CPF / CNPJ (NFC-e)</label>
                           <div className="relative">
                               <User className="absolute left-3 top-1/2 -translate-y-1/2 text-blue-300" size={16} />
                               <input 
                                   type="text" 
                                   value={deliveryDetails.customerCpf || ''}
-                                  onChange={e => setDeliveryDetails({...deliveryDetails, customerCpf: e.target.value})}
-                                  className="w-full pl-10 p-3 rounded-xl border border-blue-100 focus:ring-2 focus:ring-blue-400 outline-none"
-                                  placeholder="CPF do Cliente"
+                                  onChange={e => setDeliveryDetails({...deliveryDetails, customerCpf: e.target.value.toUpperCase()})}
+                                  className="w-full pl-10 p-3 rounded-xl border border-blue-100 focus:ring-2 focus:ring-blue-400 outline-none uppercase"
+                                  placeholder="CPF ou CNPJ (alfanumérico)"
                               />
                           </div>
                       </div>

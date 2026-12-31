@@ -170,6 +170,8 @@ const SCHEMA_STATEMENTS = [
     ncm TEXT,
     cfop TEXT,
     icms_situacao_tributaria TEXT,
+    ibs_cbs_situacao_tributaria TEXT,
+    ibs_cbs_classificacao_tributaria TEXT,
     complements TEXT,
     isCombo INTEGER DEFAULT 0,
     comboItems TEXT,
@@ -310,7 +312,8 @@ const TABLE_COLUMNS: { [key: string]: string[] } = {
   products: [
     'id', 'store_id', 'name', 'description', 'price', 'category', 'imageUrl', 'imageUrl2',
     'isActive', 'featuredDay', 'isByWeight', 'barcode', 'stock', 'showInMenu',
-    'fractions', 'units', 'fractionPrice', 'ncm', 'cfop', 'icms_situacao_tributaria', 'complements',
+    'fractions', 'units', 'fractionPrice', 'ncm', 'cfop', 'icms_situacao_tributaria',
+    'ibs_cbs_situacao_tributaria', 'ibs_cbs_classificacao_tributaria', 'complements',
     'isCombo', 'comboItems', 'costPrice', 'featuredDays'
   ],
   waitstaff: [
@@ -341,7 +344,7 @@ const TABLE_COLUMNS: { [key: string]: string[] } = {
 };
 
 let schemaInitializedVersion = '';
-const CURRENT_SCHEMA_VERSION = 'v9';
+const CURRENT_SCHEMA_VERSION = 'v10';
 let initializationPromise: Promise<void> | null = null;
 const MAIN_SCHEMA_CACHE_KEY = `turso_schema_main_${CURRENT_SCHEMA_VERSION}`;
 
@@ -378,6 +381,8 @@ const STORE_MIGRATION_COLUMNS: Record<string, [string, string][]> = {
     ['ncm', 'TEXT'],
     ['cfop', 'TEXT'],
     ['icms_situacao_tributaria', 'TEXT'],
+    ['ibs_cbs_situacao_tributaria', 'TEXT'],
+    ['ibs_cbs_classificacao_tributaria', 'TEXT'],
     ['complements', 'TEXT'],
     ['isCombo', 'INTEGER DEFAULT 0'],
     ['comboItems', 'TEXT'],

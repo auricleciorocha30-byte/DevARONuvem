@@ -1142,7 +1142,10 @@ export default {
         const environment = url.searchParams.get("environment");
         const cnpj = url.searchParams.get("cnpj");
         if (!token || !cnpj) return new Response(JSON.stringify({ error: 'Dados incompletos.' }), { status: 400, headers: corsHeaders });
-        const cleanCnpj = String(cnpj).replace(/\D/g, '');
+        const cleanCnpj = String(cnpj).replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
+        if (!/^[A-Z0-9]{12}\d{2}$/.test(cleanCnpj)) {
+          return new Response(JSON.stringify({ error: 'CNPJ inválido. Use 14 caracteres (letras A-Z e números nas 12 primeiras posições, e 2 dígitos finais).' }), { status: 400, headers: corsHeaders });
+        }
         const baseUrl = environment === 'production' ? 'https://api.focusnfe.com.br' : 'https://homologacao.focusnfe.com.br';
         const resp = await fetch(`${baseUrl}/v2/backups/${cleanCnpj}.json`, {
           headers: { 'Authorization': `Basic ${btoa(token + ':')}` }

@@ -461,6 +461,8 @@ const MenuManagement: React.FC<Props> = ({ products, saveProduct, deleteProduct,
             ncm: editingProduct.ncm || undefined,
             cfop: editingProduct.cfop || undefined,
             icms_situacao_tributaria: editingProduct.icms_situacao_tributaria || undefined,
+            ibs_cbs_situacao_tributaria: editingProduct.ibs_cbs_situacao_tributaria || undefined,
+            ibs_cbs_classificacao_tributaria: editingProduct.ibs_cbs_classificacao_tributaria || undefined,
             complements: editingProduct.complements || [],
             isCombo: !!editingProduct.isCombo,
             comboItems: editingProduct.comboItems || []
@@ -1401,7 +1403,7 @@ const MenuManagement: React.FC<Props> = ({ products, saveProduct, deleteProduct,
                   </div>
                 </div>
                 <div>
-                  <label className="block text-[10px] font-bold text-gray-400 uppercase mb-1 ml-1">CSOSN / CST (Situação Tributária)</label>
+                  <label className="block text-[10px] font-bold text-gray-400 uppercase mb-1 ml-1">CSOSN / CST (ICMS)</label>
                   <input 
                     type="text" 
                     maxLength={3}
@@ -1410,6 +1412,30 @@ const MenuManagement: React.FC<Props> = ({ products, saveProduct, deleteProduct,
                     className="w-full p-2 border border-gray-200 rounded-lg outline-none focus:ring-2 focus:ring-orange-500 text-xs font-mono" 
                     placeholder="Ex: 102" 
                   />
+                </div>
+                <div className="grid grid-cols-2 gap-4 pt-2 border-t border-zinc-200/70">
+                  <div>
+                    <label className="block text-[10px] font-bold text-gray-400 uppercase mb-1 ml-1">CST IBS/CBS (3 dígitos)</label>
+                    <input
+                      type="text"
+                      maxLength={3}
+                      value={editingProduct?.ibs_cbs_situacao_tributaria || ''}
+                      onChange={(e) => setEditingProduct({...editingProduct, ibs_cbs_situacao_tributaria: e.target.value.replace(/\D/g, '')})}
+                      className="w-full p-2 border border-gray-200 rounded-lg outline-none focus:ring-2 focus:ring-orange-500 text-xs font-mono"
+                      placeholder="Padrão da loja (000)"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold text-gray-400 uppercase mb-1 ml-1">cClassTrib (6 dígitos)</label>
+                    <input
+                      type="text"
+                      maxLength={6}
+                      value={editingProduct?.ibs_cbs_classificacao_tributaria || ''}
+                      onChange={(e) => setEditingProduct({...editingProduct, ibs_cbs_classificacao_tributaria: e.target.value.replace(/\D/g, '')})}
+                      className="w-full p-2 border border-gray-200 rounded-lg outline-none focus:ring-2 focus:ring-orange-500 text-xs font-mono"
+                      placeholder="Padrão da loja (000001)"
+                    />
+                  </div>
                 </div>
               </div>
               </div>

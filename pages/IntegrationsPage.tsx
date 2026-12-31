@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { 
   Zap, 
   CreditCard, 
@@ -20,6 +20,7 @@ import {
   FileArchive
 } from 'lucide-react';
 import { StoreSettings } from '../types';
+import { isValidCnpj, normalizeCnpj } from '../lib/fiscal';
 
 interface Props {
   settings: StoreSettings;
@@ -34,8 +35,13 @@ export default function IntegrationsPage({ settings, onSave, storeId }: Props) {
     focusNfeEnvironment: settings.focusNfeEnvironment || 'homologation',
     focusNfeCertificate: settings.focusNfeCertificate || '',
     focusNfeTaxReformActive: settings.focusNfeTaxReformActive ?? false,
+    focusNfeTaxRegime: settings.focusNfeTaxRegime || 'SIMPLES',
     focusNfeIbsAliquot: settings.focusNfeIbsAliquot ?? 0.10,
+    focusNfeIbsUfAliquot: settings.focusNfeIbsUfAliquot ?? settings.focusNfeIbsAliquot ?? 0.10,
+    focusNfeIbsMunAliquot: settings.focusNfeIbsMunAliquot ?? 0,
     focusNfeCbsAliquot: settings.focusNfeCbsAliquot ?? 0.90,
+    focusNfeIbsCbsCstDefault: settings.focusNfeIbsCbsCstDefault || '000',
+    focusNfeIbsCbsClassTribDefault: settings.focusNfeIbsCbsClassTribDefault || '000001',
     onlinePaymentProvider: settings.onlinePaymentProvider || 'mercado_pago',
     onlinePaymentAccessToken: settings.onlinePaymentAccessToken || '',
     onlinePaymentPublicKey: settings.onlinePaymentPublicKey || '',
@@ -44,6 +50,28 @@ export default function IntegrationsPage({ settings, onSave, storeId }: Props) {
     mercadoPagoWebhookSecret: settings.mercadoPagoWebhookSecret || '',
   });
 
+  useEffect(() => {
+    setFormData({
+      focusNfeToken: settings.focusNfeToken || '',
+      focusNfeEnvironment: settings.focusNfeEnvironment || 'homologation',
+      focusNfeCertificate: settings.focusNfeCertificate || '',
+      focusNfeTaxReformActive: settings.focusNfeTaxReformActive ?? false,
+      focusNfeTaxRegime: settings.focusNfeTaxRegime || 'SIMPLES',
+      focusNfeIbsAliquot: settings.focusNfeIbsAliquot ?? 0.10,
+      focusNfeIbsUfAliquot: settings.focusNfeIbsUfAliquot ?? settings.focusNfeIbsAliquot ?? 0.10,
+      focusNfeIbsMunAliquot: settings.focusNfeIbsMunAliquot ?? 0,
+      focusNfeCbsAliquot: settings.focusNfeCbsAliquot ?? 0.90,
+      focusNfeIbsCbsCstDefault: settings.focusNfeIbsCbsCstDefault || '000',
+      focusNfeIbsCbsClassTribDefault: settings.focusNfeIbsCbsClassTribDefault || '000001',
+      onlinePaymentProvider: settings.onlinePaymentProvider || 'mercado_pago',
+      onlinePaymentAccessToken: settings.onlinePaymentAccessToken || '',
+      onlinePaymentPublicKey: settings.onlinePaymentPublicKey || '',
+      isOnlinePaymentActive: settings.isOnlinePaymentActive || false,
+      mercadoPagoPointDeviceId: settings.mercadoPagoPointDeviceId || '',
+      mercadoPagoWebhookSecret: settings.mercadoPagoWebhookSecret || '',
+    });
+  }, [settings]);
+
   const [backups, setBackups] = useState<any[] | null>(null);
   const [isLoadingBackups, setIsLoadingBackups] = useState(false);
   const [backupError, setBackupError] = useState<string | null>(null);
@@ -51,10 +79,15 @@ export default function IntegrationsPage({ settings, onSave, storeId }: Props) {
 
   const fetchBackups = async () => {
     if (!settings.focusNfeToken || !settings.cnpj) return;
+    if (!isValidCnpj(settings.cnpj)) {
+      setBackupError('CNPJ da loja inválido. Verifique o cadastro nas Configurações da Loja.');
+      return;
+    }
     setIsLoadingBackups(true);
     setBackupError(null);
     try {
-      const response = await fetch(`/api/focus-nfe/backups?token=${encodeURIComponent(settings.focusNfeToken)}&environment=${encodeURIComponent(settings.focusNfeEnvironment || 'homologation')}&cnpj=${encodeURIComponent(settings.cnpj)}`);
+      const cleanCnpj = normalizeCnpj(settings.cnpj);
+      const response = await fetch(`/api/focus-nfe/backups?token=${encodeURIComponent(settings.focusNfeToken)}&environment=${encodeURIComponent(settings.focusNfeEnvironment || 'homologation')}&cnpj=${encodeURIComponent(cleanCnpj)}`);
       if (!response.ok) {
         const errData = await response.json().catch(() => ({}));
         throw new Error(errData.error || 'Erro ao consultar backups na API.');
@@ -106,7 +139,15 @@ export default function IntegrationsPage({ settings, onSave, storeId }: Props) {
   const handleSave = async () => {
     setIsSaving(true);
     try {
-      await onSave({ ...settings, ...formData });
+      const ibsUf = Number(formData.focusNfeIbsUfAliquot ?? 0.10);
+      const ibsMun = Number(formData.focusNfeIbsMunAliquot ?? 0);
+      await onSave({
+        ...settings,
+        ...formData,
+        focusNfeIbsAliquot: +(ibsUf + ibsMun).toFixed(4),
+        focusNfeIbsCbsCstDefault: (formData.focusNfeIbsCbsCstDefault || '000').replace(/\D/g, '').padStart(3, '0').slice(0, 3),
+        focusNfeIbsCbsClassTribDefault: (formData.focusNfeIbsCbsClassTribDefault || '000001').replace(/\D/g, '').padStart(6, '0').slice(0, 6),
+      });
     } catch (error) {
       console.error(error);
       alert('Erro ao salvar configurações.');
@@ -492,10 +533,32 @@ export default function IntegrationsPage({ settings, onSave, storeId }: Props) {
             </div>
 
             <div className="p-5 bg-orange-50/50 rounded-2xl border border-orange-100 space-y-4">
-              <div className="flex items-center justify-between">
+              <div>
+                <label className="block text-[10px] font-black uppercase tracking-wider text-orange-900 mb-1.5">
+                  Regime Tributário da Loja
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setFormData({ ...formData, focusNfeTaxRegime: 'SIMPLES' })}
+                    className={`py-2 px-3 rounded-xl text-xs font-bold border transition-all ${formData.focusNfeTaxRegime !== 'REGIME_NORMAL' ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-600 border-orange-200 hover:bg-orange-50'}`}
+                  >
+                    Simples Nacional
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFormData({ ...formData, focusNfeTaxRegime: 'REGIME_NORMAL' })}
+                    className={`py-2 px-3 rounded-xl text-xs font-bold border transition-all ${formData.focusNfeTaxRegime === 'REGIME_NORMAL' ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-600 border-orange-200 hover:bg-orange-50'}`}
+                  >
+                    Regime Normal
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between pt-2 border-t border-orange-100/70">
                 <div>
                   <span className="text-xs font-bold text-orange-950 block">Ativar Envio de IBS / CBS</span>
-                  <span className="text-[10px] text-orange-800 leading-none">Inclui o Grupo de Tributação sobre Bens e Serviços no XML</span>
+                  <span className="text-[10px] text-orange-800 leading-none">Inclui CST, cClassTrib, base de cálculo e valores no XML (NT 2025.002)</span>
                 </div>
                 <button
                   type="button"
@@ -507,41 +570,90 @@ export default function IntegrationsPage({ settings, onSave, storeId }: Props) {
               </div>
 
               {formData.focusNfeTaxReformActive && (
-                <div className="grid grid-cols-2 gap-4 pt-2 border-t border-orange-100/50">
-                  <div>
-                    <label className="block text-[10px] font-black uppercase tracking-wider text-orange-900 mb-1">
-                      Alíquota IBS (%)
-                    </label>
-                    <input
-                      type="number"
-                      step="0.01"
-                      min="0"
-                      value={formData.focusNfeIbsAliquot}
-                      onChange={(e) => setFormData({ ...formData, focusNfeIbsAliquot: parseFloat(e.target.value) || 0 })}
-                      className="w-full px-3 py-2 bg-white border border-orange-200 rounded-xl outline-none text-xs text-orange-950 font-bold focus:border-orange-500 transition-all"
-                    />
+                <div className="space-y-4 pt-2 border-t border-orange-100/50">
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[10px] font-black uppercase tracking-wider text-orange-900 mb-1">
+                        CST IBS/CBS padrão (3 dígitos)
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={3}
+                        value={formData.focusNfeIbsCbsCstDefault ?? '000'}
+                        onChange={(e) => setFormData({ ...formData, focusNfeIbsCbsCstDefault: e.target.value.replace(/\D/g, '') })}
+                        className="w-full px-3 py-2 bg-white border border-orange-200 rounded-xl outline-none text-xs text-orange-950 font-mono font-bold focus:border-orange-500 transition-all"
+                        placeholder="000"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-black uppercase tracking-wider text-orange-900 mb-1">
+                        cClassTrib padrão (6 dígitos)
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={6}
+                        value={formData.focusNfeIbsCbsClassTribDefault ?? '000001'}
+                        onChange={(e) => setFormData({ ...formData, focusNfeIbsCbsClassTribDefault: e.target.value.replace(/\D/g, '') })}
+                        className="w-full px-3 py-2 bg-white border border-orange-200 rounded-xl outline-none text-xs text-orange-950 font-mono font-bold focus:border-orange-500 transition-all"
+                        placeholder="000001"
+                      />
+                    </div>
                   </div>
-                  <div>
-                    <label className="block text-[10px] font-black uppercase tracking-wider text-orange-900 mb-1">
-                      Alíquota CBS (%)
-                    </label>
-                    <input
-                      type="number"
-                      step="0.01"
-                      min="0"
-                      value={formData.focusNfeCbsAliquot}
-                      onChange={(e) => setFormData({ ...formData, focusNfeCbsAliquot: parseFloat(e.target.value) || 0 })}
-                      className="w-full px-3 py-2 bg-white border border-orange-200 rounded-xl outline-none text-xs text-orange-950 font-bold focus:border-orange-500 transition-all"
-                    />
+                  <div className="grid grid-cols-3 gap-3">
+                    <div>
+                      <label className="block text-[10px] font-black uppercase tracking-wider text-orange-900 mb-1">
+                        IBS UF (%)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={formData.focusNfeIbsUfAliquot ?? ''}
+                        onChange={(e) => setFormData({ ...formData, focusNfeIbsUfAliquot: e.target.value === '' ? 0 : parseFloat(e.target.value) })}
+                        className="w-full px-3 py-2 bg-white border border-orange-200 rounded-xl outline-none text-xs text-orange-950 font-bold focus:border-orange-500 transition-all"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-black uppercase tracking-wider text-orange-900 mb-1">
+                        IBS Mun (%)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={formData.focusNfeIbsMunAliquot ?? ''}
+                        onChange={(e) => setFormData({ ...formData, focusNfeIbsMunAliquot: e.target.value === '' ? 0 : parseFloat(e.target.value) })}
+                        className="w-full px-3 py-2 bg-white border border-orange-200 rounded-xl outline-none text-xs text-orange-950 font-bold focus:border-orange-500 transition-all"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-black uppercase tracking-wider text-orange-900 mb-1">
+                        CBS (%)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={formData.focusNfeCbsAliquot ?? ''}
+                        onChange={(e) => setFormData({ ...formData, focusNfeCbsAliquot: e.target.value === '' ? 0 : parseFloat(e.target.value) })}
+                        className="w-full px-3 py-2 bg-white border border-orange-200 rounded-xl outline-none text-xs text-orange-950 font-bold focus:border-orange-500 transition-all"
+                      />
+                    </div>
                   </div>
+                  <p className="text-[10px] text-orange-800/90 leading-relaxed">
+                    Os valores por item (base de cálculo, CBS, IBS UF, IBS Mun e total IBS) são calculados automaticamente na emissão da NFC-e. Itens gratuitos ou brindes com valor R$ 0,00 não recebem destaque de IBS/CBS. Se um produto tiver CST ou cClassTrib próprio no cadastro do cardápio, ele substitui o padrão acima.
+                  </p>
                 </div>
               )}
             </div>
 
-            <div className="p-4 bg-blue-50/50 rounded-2xl border border-blue-100">
-              <span className="text-[10px] font-black uppercase tracking-widest text-blue-700 block mb-1">Status de Atualização</span>
+            <div className="p-4 bg-blue-50/50 rounded-2xl border border-blue-100 space-y-1.5">
+              <span className="text-[10px] font-black uppercase tracking-widest text-blue-700 block">Status de Conformidade</span>
               <p className="text-[10px] text-blue-900 leading-relaxed">
-                <strong>Simples Nacional:</strong> Para empresas sob o regime do Simples Nacional (como as optantes por esse regime), o envio desses campos na NFC-e é <strong>opcional até Dezembro de 2026</strong>, tornando-se obrigatório apenas em Janeiro de 2027. O sistema já está totalmente compatível e pronto para transmitir os campos assim que você decidir ativar ou quando a obrigatoriedade for iniciada.
+                <strong>Reforma Tributária (NT 2025.002):</strong> Envio completo com CST, cClassTrib, base de cálculo, CBS e IBS segregado (UF/Mun). Para empresas do <strong>Simples Nacional</strong>, confirme com seu contador o cronograma de obrigatoriedade de 2027 (e eventuais códigos de atividade do regime híbrido/regular) antes de ativar em produção.
+              </p>
+              <p className="text-[10px] text-blue-900 leading-relaxed">
+                <strong>CNPJ Alfanumérico (NT 2026.004):</strong> Suporte completo a CNPJs com letras e números nas 12 primeiras posições na emissão de NFC-e, nos backups fiscais e na identificação de destinatário PJ.
               </p>
             </div>
           </div>

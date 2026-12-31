@@ -97,6 +97,8 @@ export interface Product {
   ncm?: string;
   cfop?: string;
   icms_situacao_tributaria?: string;
+  ibs_cbs_situacao_tributaria?: string;
+  ibs_cbs_classificacao_tributaria?: string;
   complements?: ComplementCategory[];
   isCombo?: boolean;
   comboItems?: ComboItem[];
@@ -297,8 +299,13 @@ export interface StoreSettings {
   focusNfeEnvironment?: 'production' | 'homologation';
   focusNfeCertificate?: string;
   focusNfeTaxReformActive?: boolean;
+  focusNfeTaxRegime?: 'SIMPLES' | 'REGIME_NORMAL';
   focusNfeIbsAliquot?: number;
+  focusNfeIbsUfAliquot?: number;
+  focusNfeIbsMunAliquot?: number;
   focusNfeCbsAliquot?: number;
+  focusNfeIbsCbsCstDefault?: string;
+  focusNfeIbsCbsClassTribDefault?: string;
   onlinePaymentProvider?: 'mercado_pago';
   onlinePaymentAccessToken?: string;
   onlinePaymentPublicKey?: string;

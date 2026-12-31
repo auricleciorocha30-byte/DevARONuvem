@@ -5,6 +5,7 @@ import { Switch } from '../components/Switch';
 import { supabase } from '../lib/supabase';
 import { lookupCep } from '../lib/deliveryFee';
 import { compressImageFile } from '../lib/imageUtils';
+import { formatCnpjMask, isValidCnpj } from '../lib/fiscal';
 import { 
   Save, 
   ImageIcon, 
@@ -570,11 +571,23 @@ const StoreSettingsPage: React.FC<Props> = ({ settings, products, onSave, storeI
                 </div>
               </div>
               <div className="space-y-1">
-                <label className="text-[10px] font-bold text-gray-400 uppercase ml-2">CNPJ</label>
+                <label className="text-[10px] font-bold text-gray-400 uppercase ml-2">CNPJ (numérico ou alfanumérico)</label>
                 <div className="relative">
                   <Store className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-300" size={18} />
-                  <input type="text" placeholder="00.000.000/0000-00" value={localSettings.cnpj || ''} onChange={(e) => setLocalSettings({...localSettings, cnpj: e.target.value})} className="w-full pl-12 pr-4 py-4 bg-gray-50 rounded-2xl border border-gray-100 outline-none" />
+                  <input
+                    type="text"
+                    maxLength={18}
+                    placeholder="00.000.000/0000-00 ou AB.1C2.3D4/5E6F-90"
+                    value={localSettings.cnpj || ''}
+                    onChange={(e) => setLocalSettings({ ...localSettings, cnpj: formatCnpjMask(e.target.value) })}
+                    className={`w-full pl-12 pr-4 py-4 bg-gray-50 rounded-2xl border outline-none font-mono uppercase ${localSettings.cnpj && !isValidCnpj(localSettings.cnpj) ? 'border-red-300 focus:border-red-500' : 'border-gray-100'}`}
+                  />
                 </div>
+                {localSettings.cnpj && !isValidCnpj(localSettings.cnpj) && (
+                  <p className="text-[11px] text-red-600 ml-2">
+                    CNPJ inválido. Informe 14 caracteres válidos (letras A-Z e números nas 12 primeiras posições, e 2 dígitos finais verificadores).
+                  </p>
+                )}
               </div>
               <div className="space-y-1">
                 <label className="text-[10px] font-bold text-gray-400 uppercase ml-2">CEP (Busca Automática)</label>

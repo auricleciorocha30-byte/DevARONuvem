@@ -415,7 +415,10 @@ async function startServer() {
   apiRouter.get('/focus-nfe/backups', async (req, res) => {
     const { token, environment, cnpj } = req.query;
     if (!token || !cnpj) return res.status(400).json({ error: 'Dados incompletos.' });
-    const cleanCnpj = String(cnpj).replace(/\D/g, '');
+    const cleanCnpj = String(cnpj).replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
+    if (!/^[A-Z0-9]{12}\d{2}$/.test(cleanCnpj)) {
+      return res.status(400).json({ error: 'CNPJ inválido. Use 14 caracteres (letras A-Z e números nas 12 primeiras posições, e 2 dígitos finais).' });
+    }
     const baseUrl = (environment as string) === 'production' ? 'https://api.focusnfe.com.br' : 'https://homologacao.focusnfe.com.br';
     try {
       const resp = await fetch(`${baseUrl}/v2/backups/${cleanCnpj}.json`, {
